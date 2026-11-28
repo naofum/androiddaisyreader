@@ -16,6 +16,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -52,6 +53,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -93,6 +95,16 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
     private Button announcementsButton;
     private Button issuedListButton;
     private Button backButton;
+
+    // ダウンロード進捗表示
+    private TextView downloadProgressText;
+    private ProgressBar downloadProgressBar;
+    private final AtomicBoolean downloading = new AtomicBoolean(false);
+    // 進捗更新の間引き用（ダウンロードスレッドからのみ更新）
+    private long lastProgressPostMillis;
+    private int lastProgressPercent = -1;
+    private int lastProgressIndex = -1;
+    private static final long PROGRESS_POST_INTERVAL_MS = 200;
 
     // 動的メニュー用の現在の選択肢
     private final List<Choice> currentChoices = new ArrayList<>();
@@ -197,6 +209,19 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         listView.setLayoutParams(listParams);
         listView.setOnItemClickListener((parent, view, position, id) -> onListItemClicked(position));
         root.addView(listView);
+
+        downloadProgressText = new TextView(this);
+        downloadProgressText.setVisibility(View.GONE);
+        downloadProgressText.setPadding(0, pad / 2, 0, 0);
+        root.addView(downloadProgressText);
+
+        downloadProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        downloadProgressBar.setMax(100);
+        downloadProgressBar.setIndeterminate(true);
+        downloadProgressBar.setVisibility(View.GONE);
+        downloadProgressBar.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(downloadProgressBar);
 
         backButton = new Button(this);
         backButton.setText(R.string.sapie_menu_back);
@@ -637,13 +662,18 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
             return;
         }
 
+        if (!downloading.compareAndSet(false, true)) {
+            // すでにダウンロード中（二重実行を防ぐ）
+            return;
+        }
+        showDownloadProgress();
+
         Toast.makeText(this, getString(R.string.message_downloading_file), Toast.LENGTH_SHORT).show();
         speakText(getString(R.string.message_downloading_file));
 
         final String contentId = item.getId();
         executor.execute(() -> {
             try {
-                // 貸出登録
                 boolean issued = client.issueContent(contentId);
                 if (!issued) {
                     runOnUiThread(() -> {
@@ -699,7 +729,60 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
                     showErrorWithLogSend(R.string.error_cannot_dowload, e,
                             createDodpErrorExtras("borrow"));
                 });
+            } finally {
+                downloading.set(false);
+                runOnUiThread(this::hideDownloadProgress);
             }
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // ダウンロード進捗表示
+    // ------------------------------------------------------------------
+
+    /** 進捗表示を開始する（最初は不確定表示）。UI スレッドから呼ぶ。 */
+    private void showDownloadProgress() {
+        lastProgressPostMillis = 0;
+        lastProgressPercent = -1;
+        lastProgressIndex = -1;
+        downloadProgressBar.setIndeterminate(true);
+        downloadProgressBar.setVisibility(View.VISIBLE);
+        downloadProgressText.setText(R.string.message_downloading_file);
+        downloadProgressText.setVisibility(View.VISIBLE);
+    }
+
+    private void hideDownloadProgress() {
+        downloadProgressBar.setVisibility(View.GONE);
+        downloadProgressText.setVisibility(View.GONE);
+    }
+
+    /** 保存処理など、進捗が分からない段階で不確定表示に戻す。任意のスレッドから呼べる。 */
+    private void setDownloadProgressIndeterminate() {
+        runOnUiThread(() -> {
+            downloadProgressBar.setIndeterminate(true);
+            downloadProgressText.setText(R.string.message_downloading_file);
+        });
+    }
+
+    /**
+     * 全体の進捗を更新する。ダウンロードスレッドから呼ぶ。
+     * UI スレッドへの投稿は、%が変わったとき、またはファイルが切り替わったときに、
+     * 一定間隔(200ms)以上空けて行う。
+     */
+    private void postDownloadProgress(int fileIndex, int fileCount, int percent) {
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean changed = percent != lastProgressPercent || fileIndex != lastProgressIndex;
+        if (!changed || now - lastProgressPostMillis < PROGRESS_POST_INTERVAL_MS) {
+            return;
+        }
+        lastProgressPostMillis = now;
+        lastProgressPercent = percent;
+        lastProgressIndex = fileIndex;
+        final String text = getString(R.string.sapie_download_progress, fileIndex, fileCount, percent);
+        runOnUiThread(() -> {
+            downloadProgressBar.setIndeterminate(false);
+            downloadProgressBar.setProgress(percent);
+            downloadProgressText.setText(text);
         });
     }
 
@@ -736,8 +819,27 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         com.github.library.dodp.download.ContentDownloader downloader =
                 new com.github.library.dodp.download.ContentDownloader();
 
+        // 全体進捗の分母。全リソースのサイズが分かる場合はバイト基準、そうでなければファイル数基準。
+        final int count = resources.getResources().size();
+        long plannedSum = 0;
+        boolean sizesKnown = true;
+        for (Resource r : resources.getResources()) {
+            if (r.getSize() > 0) {
+                plannedSum += r.getSize();
+            } else {
+                sizesKnown = false;
+            }
+        }
+        final long plannedTotal = plannedSum;
+        final boolean bytesMode = sizesKnown;
+        long doneBytes = 0;   // 完了済みファイルの実サイズ合計
+        int fileIndex = 0;
+
         // 全リソースを localURI の相対パス構造を保ってダウンロード
         for (Resource resource : resources.getResources()) {
+            fileIndex++;
+            final int index = fileIndex;
+            final long base = doneBytes;
             String localName = resource.getLocalUri();
             if (localName == null || localName.isEmpty()) {
                 localName = fallbackResourceName(resource);
@@ -747,12 +849,25 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
             if (parent != null && !parent.exists()) {
                 parent.mkdirs();
             }
-            java.nio.file.Path result = downloader.download(resource, dest.toPath());
+            postDownloadProgress(index, count, overallPercent(bytesMode, base, 0, 0, plannedTotal, index, count));
+            java.nio.file.Path result = downloader.download(resource, dest.toPath(), true,
+                    new com.github.library.dodp.download.DownloadProgressListener() {
+                        @Override
+                        public void onProgress(long downloadedBytes, long totalBytes) {
+                            postDownloadProgress(index, count, overallPercent(
+                                    bytesMode, base, downloadedBytes, totalBytes,
+                                    plannedTotal, index, count));
+                        }
+                    });
             if (result == null || !result.toFile().exists()) {
                 throw new java.io.IOException("Failed to download resource: "
                         + org.androiddaisyreader.utils.LogFile.sanitizeUrl(resource.getUri()));
             }
+            doneBytes += result.toFile().length();
         }
+
+        // ここから先(zip 作成・保存)は進捗が分からないため不確定表示にする
+        setDownloadProgressIndeterminate();
 
         // ダウンロードしたファイルを 1 つの zip に圧縮
         File zipFile = new File(tempDir, safeContentId + ".zip");
@@ -762,6 +877,24 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         deleteDirectory(contentDir);
 
         return zipFile;
+    }
+
+    /**
+     * 全リソースに対する進捗(0〜99%)を返す。
+     * バイト基準: (完了済みファイルの実サイズ + 現在ファイルの受信量) / 全体の予定サイズ。
+     * ファイル数基準: (完了ファイル数 + 現在ファイル内の割合) / ファイル数。
+     * zip 作成・保存が残るため 100% にはしない。
+     */
+    private static int overallPercent(boolean bytesMode, long baseBytes, long downloaded,
+                                      long total, long plannedTotal, int fileIndex, int fileCount) {
+        double ratio;
+        if (bytesMode) {
+            ratio = (double) (baseBytes + downloaded) / Math.max(plannedTotal, 1L);
+        } else {
+            double inFile = total > 0 ? (double) downloaded / total : 0;
+            ratio = (fileIndex - 1 + inFile) / Math.max(fileCount, 1);
+        }
+        return (int) Math.max(0, Math.min(99, Math.floor(ratio * 100)));
     }
 
     private String fallbackResourceName(Resource resource) {
