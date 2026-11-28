@@ -718,6 +718,7 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
                 runOnUiThread(() -> {
                     Toast.makeText(DaisyReaderSapieDodpActivity.this,
                             getString(R.string.message_download_complete), Toast.LENGTH_SHORT).show();
+                    speakText(getString(R.string.message_download_complete));
                     Intent downloaded = new Intent(DaisyReaderSapieDodpActivity.this,
                             DaisyReaderDownloadedBooks.class);
                     startActivity(downloaded);
