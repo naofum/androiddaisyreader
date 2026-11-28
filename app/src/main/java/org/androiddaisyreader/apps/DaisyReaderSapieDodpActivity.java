@@ -34,10 +34,7 @@ import org.androiddaisyreader.sapie.SapieDodpClient;
 import org.androiddaisyreader.sapie.menu.Choice;
 import org.androiddaisyreader.sapie.menu.MenuController;
 import org.androiddaisyreader.sapie.menu.QuestionResult;
-import org.androiddaisyreader.sqlite.SQLiteBookmarkHelper;
-import org.androiddaisyreader.sqlite.SQLiteCurrentInformationHelper;
 import org.androiddaisyreader.sqlite.SQLiteDaisyBookHelper;
-import org.androiddaisyreader.utils.CacheHelper;
 import org.androiddaisyreader.utils.Constants;
 import org.androiddaisyreader.utils.DaisyBookUtil;
 import org.androiddaisyreader.utils.SapiePreferences;
@@ -622,8 +619,8 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
     }
 
     /**
-     * 一覧項目のアクション選択（貸出）。
-     * 返却は閲覧リスト（貸出中一覧）からのみ行う。
+     * 一覧項目のアクション選択（ダウンロード）。
+     * 閲覧リストからの削除(返却リクエスト)は閲覧リストからのみ行う。
      */
     private void confirmItemAction(final ContentItem item, final String label) {
         CharSequence[] actions = new CharSequence[]{
@@ -643,7 +640,7 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
     }
 
     /**
-     * 貸出中一覧（閲覧リスト）項目の返却確認。
+     * 閲覧リスト項目の削除確認。サーバーへ返却リクエストを送るだけで、ダウンロード済みの本は削除しない。
      */
     private void confirmReturnAction(final ContentItem item, final String label) {
         new android.app.AlertDialog.Builder(this)
@@ -704,7 +701,7 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
                 Uri savedUri = saveToDownloadsAndMediaStore(downloadedFile, fileName, mimeType);
                 String savedPath = (savedUri != null) ? savedUri.toString() : downloadedFile.getAbsolutePath();
 
-                // 図書IDとして Sapie の content ID を _id に採用する（返却時に厳密に特定できるように）。
+                // 図書IDとして Sapie の content ID を _id に採用する（ダウンロード済みの本を特定できるように）。
                 DaisyBookInfo info = new DaisyBookInfo(
                         "sapie:" + contentId,
                         title,
@@ -718,6 +715,11 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
                         Constants.NUMBER_OF_RECENTBOOK_DEFAULT, mSql);
 
                 downloadedFile.delete();
+
+                // ダウンロード完了後に返却リクエストを送り、閲覧リストから外す。
+                // 失敗してもダウンロード自体は成功として扱う（ログのみ）。
+                requestReturnAfterDownload(contentId);
+
                 showDownloadCompleteNotification(fileName, savedUri);
 
                 runOnUiThread(() -> {
@@ -1005,15 +1007,27 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
     // 返却
     // ------------------------------------------------------------------
 
+    /**
+     * ダウンロード完了後の返却リクエスト。ローカルの本は削除しない。
+     * バックグラウンドスレッドから呼ぶ。失敗は無視してログのみ残す。
+     */
+    private void requestReturnAfterDownload(String contentId) {
+        try {
+            boolean ok = client.returnContent(contentId);
+            org.androiddaisyreader.utils.LogFile.d(TAG, "Return after download: contentId="
+                    + contentId + " ok=" + ok);
+        } catch (Exception e) {
+            org.androiddaisyreader.utils.LogFile.e(TAG, "Return after download failed: contentId="
+                    + contentId, e);
+        }
+    }
+
     private void returnContent(final ContentItem item, final String label) {
         executor.execute(() -> {
             try {
                 boolean ok = client.returnContent(item.getId());
-                if (ok) {
-                    // 返却成功: ローカルのファイル・ダウンロード済一覧・最近の本・
-                    // ブックマーク・現在位置・キャッシュを後始末する（失敗は無視）。
-                    cleanupReturnedBook(item.getId());
-                }
+                // 返却(閲覧リストからの削除)はサーバー側のステータス更新のみ。
+                // ダウンロード済みの本・ブックマーク等のローカルデータは削除しない。
                 runOnUiThread(() -> {
                     String msg = ok ? getString(R.string.sapie_returned)
                             : getString(R.string.sapie_return_failure);
@@ -1033,98 +1047,6 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
                 });
             }
         });
-    }
-
-    /**
-     * 返却された書籍のローカルデータを削除する。
-     *
-     * <p>対象: ファイル（MediaStore エントリ or ローカルファイル）、ダウンロード済一覧、
-     * 最近の本、ブックマーク、現在位置、アプリキャッシュ。</p>
-     *
-     * <p>各処理はベストエフォート。失敗しても返却自体は成功として扱い、ログのみ残す。</p>
-     *
-     * @param contentId 返却した書籍の Sapie content ID
-     */
-    private void cleanupReturnedBook(String contentId) {
-        final String bookId = "sapie:" + contentId;
-        String path = null;
-        String title = null;
-
-        // ダウンロード済エントリを content ID で特定
-        try {
-            DaisyBookInfo dl = mSql.getDaisyBookById(bookId);
-            if (dl != null) {
-                path = dl.getPath();
-                title = dl.getTitle();
-            }
-        } catch (Exception e) {
-            org.androiddaisyreader.utils.LogFile.e(TAG, "return cleanup: get book failed", e);
-        }
-
-        // ブックマーク/現在位置の照合に使うパス集合（元パス + キャッシュパス）を先に確定する
-        final List<String> paths = new ArrayList<>();
-        if (path != null && !path.isEmpty()) {
-            paths.add(path);
-            if (path.startsWith(Constants.PREFIX_CONTENT_SCHEME)) {
-                try {
-                    String cached = CacheHelper.getCachedPath(this, path);
-                    if (cached != null && !cached.isEmpty()) {
-                        paths.add(cached);
-                    }
-                } catch (Exception e) {
-                    // ignore
-                }
-            }
-        }
-
-        // ファイル削除（MediaStore エントリなら実体も削除される）
-        if (path != null && !path.isEmpty()) {
-            try {
-                if (path.startsWith(Constants.PREFIX_CONTENT_SCHEME)) {
-                    getContentResolver().delete(Uri.parse(path), null, null);
-                } else {
-                    new File(path).delete();
-                }
-            } catch (Exception e) {
-                org.androiddaisyreader.utils.LogFile.e(TAG, "return cleanup: delete file failed", e);
-            }
-
-            // アプリキャッシュ削除
-            try {
-                CacheHelper.deleteCache(this, path);
-            } catch (Exception e) {
-                org.androiddaisyreader.utils.LogFile.e(TAG, "return cleanup: delete cache failed", e);
-            }
-        }
-
-        // DB: ダウンロード済 + 最近の本
-        try {
-            mSql.deleteDaisyBook(bookId);
-        } catch (Exception e) {
-            org.androiddaisyreader.utils.LogFile.e(TAG, "return cleanup: delete downloaded failed", e);
-        }
-        if (title != null && !title.isEmpty()) {
-            try {
-                mSql.deleteDaisyBookByTitle(title, Constants.TYPE_RECENT_BOOK);
-            } catch (Exception e) {
-                org.androiddaisyreader.utils.LogFile.e(TAG, "return cleanup: delete recent failed", e);
-            }
-        }
-
-        // ブックマーク・現在位置
-        for (String p : paths) {
-            try {
-                SQLiteBookmarkHelper.getInstance(this).deleteBookmarksByPath(p);
-            } catch (Exception e) {
-                org.androiddaisyreader.utils.LogFile.e(TAG, "return cleanup: delete bookmarks failed", e);
-            }
-            try {
-                SQLiteCurrentInformationHelper.getInstance(this)
-                        .deleteCurrentInformationByPath(p);
-            } catch (Exception e) {
-                org.androiddaisyreader.utils.LogFile.e(TAG, "return cleanup: delete current info failed", e);
-            }
-        }
     }
 
     /**

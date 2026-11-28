@@ -157,10 +157,10 @@
     <string name="sapie_list_issued">Borrowed</string>
     <string name="sapie_list_expired">Expired</string>
     <string name="sapie_input_submit">Search</string>
-    <string name="sapie_borrow">Borrow / Download</string>
-    <string name="sapie_return">Return</string>
-    <string name="sapie_returned">Returned</string>
-    <string name="sapie_return_failure">Failed to return</string>
+    <string name="sapie_borrow">Download</string>
+    <string name="sapie_return">Delete</string>
+    <string name="sapie_returned">Deleted</string>
+    <string name="sapie_return_failure">Failed to delete</string>
     <string name="sapie_loading">Loading…</string>
     <string name="sapie_login_required">Please set your Sapie ID and password in Settings</string>
     <string name="sapie_limit_reached">The borrow list is full (max 30). Please return a title first.</string>
