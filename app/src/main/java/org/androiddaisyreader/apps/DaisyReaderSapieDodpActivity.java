@@ -106,6 +106,11 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
     private int lastProgressIndex = -1;
     private static final long PROGRESS_POST_INTERVAL_MS = 200;
 
+    // 画面名の読み上げ制御
+    private static final long SCREEN_NAME_REPEAT_GUARD_MS = 1500;
+    private long lastScreenNameSpokenAt = 0;
+    private boolean initialMenuSpoken = false;
+
     // 動的メニュー用の現在の選択肢
     private final List<Choice> currentChoices = new ArrayList<>();
     // 現在表示中メニューの質問ID（multipleChoiceQuestion の id）。選択時に value とともに送る。
@@ -361,7 +366,7 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         }
         listView.setAdapter(new ArrayAdapter<>(this,
                 R.layout.sapie_list_item, R.id.text1, labels));
-        speakText(result.getText());
+        speakMenuText(result.getText());
     }
 
     private void renderInput(QuestionResult result) {
@@ -375,7 +380,7 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         inputField.post(() -> inputField.requestFocus());
         listView.setAdapter(new ArrayAdapter<>(this,
                 R.layout.sapie_list_item, R.id.text1, new ArrayList<String>()));
-        speakText(result.getText());
+        speakMenuText(result.getText());
     }
 
     private void renderText(QuestionResult result) {
@@ -387,7 +392,7 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         showHeader(text);
         listView.setAdapter(new ArrayAdapter<>(this,
                 R.layout.sapie_list_item, R.id.text1, new ArrayList<String>()));
-        speakText(text);
+        speakMenuText(text);
     }
 
     // ------------------------------------------------------------------
@@ -1277,7 +1282,29 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        speakText(getString(R.string.sapie_books));
+        // 画面名の読み上げ。短時間に onResume が重ねて呼ばれても二重に読み上げない。
+        long now = android.os.SystemClock.uptimeMillis();
+        if (lastScreenNameSpokenAt == 0
+                || now - lastScreenNameSpokenAt > SCREEN_NAME_REPEAT_GUARD_MS) {
+            lastScreenNameSpokenAt = now;
+            speakText(getString(R.string.sapie_books));
+        }
+    }
+
+    /**
+     * メニュー文の読み上げ。画面表示後の最初の1回は、画面名の読み上げを切らないよう
+     * 追加(QUEUE_ADD)で読み上げる。2回目以降は通常どおり前の発話を切って読み上げる。
+     */
+    private void speakMenuText(String text) {
+        if (text == null) {
+            return;
+        }
+        if (!initialMenuSpoken) {
+            initialMenuSpoken = true;
+            speakText(text, android.speech.tts.TextToSpeech.QUEUE_ADD);
+        } else {
+            speakText(text);
+        }
     }
 
     @Override
