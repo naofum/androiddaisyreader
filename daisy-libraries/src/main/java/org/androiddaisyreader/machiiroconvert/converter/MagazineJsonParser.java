@@ -5,7 +5,6 @@ import org.androiddaisyreader.machiiroconvert.model.MagazineDocument;
 import org.androiddaisyreader.machiiroconvert.util.JsonParser;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -70,14 +69,14 @@ public class MagazineJsonParser {
             Map<String, Object> blockInfo = asObject(doc.get("block_info"));
             double positionYfrom = asNumber(blockInfo.get("positionYfrom"));
             double positionXfrom = asNumber(blockInfo.get("positionXfrom"));
+            double positionYto = asNumber(blockInfo.get("positionYto"));
+            double positionXto = asNumber(blockInfo.get("positionXto"));
             int id = asInt(doc.get("id"));
             String documentText = asString(doc.get("document_text")).replace(" ", "");
-            result.add(new MagazineDocument(pageNo, positionYfrom, positionXfrom, id, documentText));
+            result.add(new MagazineDocument(pageNo, positionYfrom, positionXfrom,
+                    positionYto, positionXto, id, documentText));
         }
-        result.sort(Comparator.comparingInt(MagazineDocument::getPageNo)
-                .thenComparingDouble(MagazineDocument::getPositionYfrom)
-                .thenComparingDouble(MagazineDocument::getPositionXfrom));
-        return result;
+        return MagazineDocumentSorter.sort(result);
     }
 
     private static Object get(Map<String, Object> map, String key) {
