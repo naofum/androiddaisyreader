@@ -37,7 +37,11 @@ dependencies {
     api libs.slf4j.api
     implementation libs.stax.api
     api libs.pdfbox.android
-    implementation libs.jlayer
+    implementation(libs.jlayer) {
+        // JLayer がテスト用の古い JUnit 3.8.2 を推移依存で持ち込むため除外する。
+        // 放置すると androidTest の JUnit 4 が 3.8.2 にダウングレードされる。
+        exclude group: 'junit', module: 'junit'
+    }
 
     testImplementation libs.junit
     testImplementation libs.junit.jupiter
