@@ -238,8 +238,6 @@ public class Constants {
      * from sdcard
      */
     public static final String META_DATA_SCAN_BOOK_FILE_NAME = "metadata_scanbook.xml";
-    /** the name of folder contains metadata.xml, metadata_scanbook.xml */
-    public static final String FOLDER_NAME = "dataDaisyBooks";
     /** the full path of folder contains metadata.xml, metadata_scanbook.xml */
     public static String folderContainMetadata = "";
     /** The Constant DAISY_TEMP_MP3. */

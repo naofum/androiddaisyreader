@@ -76,9 +76,6 @@ public class DaisyReaderLibraryActivity extends DaisyEbookReaderBaseActivity {
         findViewById(R.id.btnSapie).setOnClickListener(this);
         findViewById(R.id.btnOpenBooks).setOnClickListener(this);
 
-// 20180710
-//        Constants.folderContainMetadata = Environment.getExternalStorageDirectory().toString()
-//                + "/" + Constants.FOLDER_NAME + "/";
         createFolderContainXml();
         deleteCurrentInformation();
         getSupportActionBar().setDisplayHomeAsUpEnabled(false);

@@ -2,6 +2,7 @@ package org.androiddaisyreader.apps;
 
 import android.annotation.SuppressLint;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.TypedValue;
@@ -52,6 +53,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -238,6 +240,11 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
 
         downloadCancelButton = new ImageButton(this);
         downloadCancelButton.setImageResource(R.drawable.ic_cancel_thick);
+        // アイコンを現在のテーマ色に合わせる（白固定だとライトテーマで見えなくなる）。
+        TypedValue cancelTint = new TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.colorControlNormal, cancelTint, true)) {
+            downloadCancelButton.setImageTintList(ColorStateList.valueOf(cancelTint.data));
+        }
         downloadCancelButton.setContentDescription(getString(R.string.sapie_download_cancel));
         downloadCancelButton.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
         downloadCancelButton.setPadding(pad, pad, pad, pad);
@@ -718,6 +725,7 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         final String contentId = item.getId();
         executor.execute(() -> {
             boolean issued = false;
+            boolean stored = false;
             try {
                 issued = client.issueContent(contentId);
                 checkDownloadCancelled();
@@ -763,6 +771,7 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
                         Constants.NUMBER_OF_RECENTBOOK_DEFAULT, mSql);
 
                 downloadedFile.delete();
+                stored = true;
 
                 // ダウンロード完了後に返却リクエストを送り、閲覧リストから外す。
                 // 失敗してもダウンロード自体は成功として扱う（ログのみ）。
@@ -771,6 +780,9 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
                 showDownloadCompleteNotification(fileName, savedUri);
 
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
                     Toast.makeText(DaisyReaderSapieDodpActivity.this,
                             getString(R.string.message_download_complete), Toast.LENGTH_SHORT).show();
                     speakText(getString(R.string.message_download_complete));
@@ -782,12 +794,17 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
                 if (downloadCancelled.get()) {
                     org.androiddaisyreader.utils.LogFile.d(TAG,
                             "Sapie DODP download cancelled: contentId=" + contentId);
-                    cleanupPartialDownload(contentId);
-                    if (issued) {
-                        // 貸出済みの場合は返却して貸出枠を戻す。
-                        requestReturnAfterDownload(contentId);
+                    if (!stored) {
+                        cleanupPartialDownload(contentId);
+                        if (issued) {
+                            // 貸出済みの場合は返却して貸出枠を戻す。
+                            requestReturnAfterDownload(contentId);
+                        }
                     }
                     runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
                         String message = getString(R.string.sapie_download_canceled);
                         Toast.makeText(DaisyReaderSapieDodpActivity.this,
                                 message, Toast.LENGTH_LONG).show();
@@ -795,7 +812,17 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
                     });
                 } else {
                     org.androiddaisyreader.utils.LogFile.e(TAG, "Sapie DODP download failed", e);
+                    if (!stored) {
+                        // 失敗時も部分ファイルを残さず、貸出済みなら返却する。
+                        cleanupPartialDownload(contentId);
+                        if (issued) {
+                            requestReturnAfterDownload(contentId);
+                        }
+                    }
                     runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
                         speakText(getString(R.string.error_cannot_dowload));
                         showErrorWithLogSend(R.string.error_cannot_dowload, e,
                                 createDodpErrorExtras("borrow"));
@@ -837,10 +864,13 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
     /** 保存処理など、進捗が分からない段階で不確定表示に戻す。任意のスレッドから呼べる。 */
     private void setDownloadProgressIndeterminate() {
         runOnUiThread(() -> {
-            downloadProgressBar.setIndeterminate(true);
-            downloadProgressText.setText(R.string.message_downloading_file);
             // 通信が終わった後（zip作成・保存）はキャンセル不可。
             downloadCancelButton.setVisibility(View.GONE);
+            if (downloadCancelled.get()) {
+                return;
+            }
+            downloadProgressBar.setIndeterminate(true);
+            downloadProgressText.setText(R.string.message_downloading_file);
         });
     }
 
@@ -883,6 +913,10 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         lastProgressIndex = fileIndex;
         final String text = getString(R.string.sapie_download_progress, fileIndex, fileCount, percent);
         runOnUiThread(() -> {
+            // キャンセル直前に投稿された進捗で「キャンセルしています…」を上書きしない。
+            if (downloadCancelled.get()) {
+                return;
+            }
             downloadProgressBar.setIndeterminate(false);
             downloadProgressBar.setProgress(percent);
             downloadProgressText.setText(text);
@@ -1357,22 +1391,35 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        // client.close() は OkHttp のコネクションプール破棄でソケットを閉じるため、
-        // メインスレッドで実行すると NetworkOnMainThreadException になる。
-        // バックグラウンドスレッドでクローズしてから executor を停止する。
-        final SapieDodpClient toClose = client;
-        client = null;
-        if (toClose != null) {
-            Thread closer = new Thread(() -> {
-                try {
-                    toClose.close();
-                } catch (Exception ignored) {
-                    // クローズ失敗は無視（アプリ終了時のため）
-                }
-            }, "SapieDodpClient-close");
-            closer.setDaemon(true);
-            closer.start();
+
+        // 画面終了時もダウンロードを中断する。部分ファイル削除と返却は
+        // バックグラウンド処理側で行うため、client は処理完了まで閉じない。
+        downloadCancelled.set(true);
+        ContentDownloader downloader = currentDownloader;
+        if (downloader != null) {
+            downloader.cancel();
         }
+
+        final SapieDodpClient toClose = client;
         executor.shutdown();
+        if (toClose == null) {
+            return;
+        }
+        Thread closer = new Thread(() -> {
+            try {
+                if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+                    executor.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            try {
+                toClose.close();
+            } catch (Exception ignored) {
+                // クローズ失敗は無視（アプリ終了時のため）
+            }
+        }, "SapieDodpClient-close");
+        closer.setDaemon(true);
+        closer.start();
     }
 }
