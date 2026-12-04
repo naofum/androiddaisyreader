@@ -2,7 +2,6 @@ package org.androiddaisyreader.apps;
 
 import android.annotation.SuppressLint;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.TypedValue;
@@ -240,11 +239,6 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
 
         downloadCancelButton = new ImageButton(this);
         downloadCancelButton.setImageResource(R.drawable.ic_cancel_thick);
-        // アイコンを現在のテーマ色に合わせる（白固定だとライトテーマで見えなくなる）。
-        TypedValue cancelTint = new TypedValue();
-        if (getTheme().resolveAttribute(android.R.attr.colorControlNormal, cancelTint, true)) {
-            downloadCancelButton.setImageTintList(ColorStateList.valueOf(cancelTint.data));
-        }
         downloadCancelButton.setContentDescription(getString(R.string.sapie_download_cancel));
         downloadCancelButton.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
         downloadCancelButton.setPadding(pad, pad, pad, pad);
