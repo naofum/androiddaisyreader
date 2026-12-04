@@ -11,7 +11,6 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.Environment;
 import android.preference.PreferenceManager;
 import android.provider.Settings.System;
 import android.text.Editable;
@@ -39,9 +38,6 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 
 import com.github.naofum.androiddaisyreader.R;
-
-import net.rdrei.android.dirchooser.DirectoryChooserActivity;
-import net.rdrei.android.dirchooser.DirectoryChooserConfig;
 
 /**
  * This activity is setting. It have some functions such as: change text color,
@@ -124,8 +120,6 @@ public class DaisyReaderSettingActivity extends DaisyEbookReaderBaseActivity {
         settingTtsSpeed();
         // setting ruby display mode
         settingRubyMode();
-        // setting storage root
-        settingStorageRoot();
         // setting scan folder (SAF)
         settingScanFolder();
         // setting ChattyLib credentials
@@ -459,33 +453,6 @@ public class DaisyReaderSettingActivity extends DaisyEbookReaderBaseActivity {
 
 
     /**
-     * Setting storage root
-     */
-    private void settingStorageRoot() {
-        final TextView storage = (TextView) findViewById(R.id.textView10);
-        Constants.folderRoot = mPreferences.getString(Constants.STORAGE_ROOT, Environment.getExternalStorageDirectory().getAbsolutePath());
-//        Constants.folderContainMetadata = Constants.folderRoot + "/" + Constants.FOLDER_NAME + "/";
-        Constants.folderContainMetadata = getFilesDir().getAbsolutePath() + "/";
-        final TextView description = (TextView) findViewById(R.id.textView11);
-        description.setText(Constants.folderRoot);
-        storage.setOnClickListener(new OnClickListener() {
-
-            @Override
-            public void onClick(View v) {
-                final Intent chooserIntent = new Intent(getApplication(), DirectoryChooserActivity.class);
-                final DirectoryChooserConfig config = DirectoryChooserConfig.builder()
-                        .newDirectoryName("DirChooserSample")
-                        .initialDirectory(Constants.folderRoot)
-                        .allowReadOnlyDirectory(true)
-                        .allowNewDirectoryNameModification(true)
-                        .build();
-                chooserIntent.putExtra(DirectoryChooserActivity.EXTRA_CONFIG, config);
-                startActivityForResult(chooserIntent, Constants.REQUEST_DIRECTORY);
-            }
-        });
-    }
-
-    /**
      * Setting scan folder (SAF).
      * ユーザーがスキャン対象フォルダを選択・変更できる。
      */
@@ -705,31 +672,6 @@ public class DaisyReaderSettingActivity extends DaisyEbookReaderBaseActivity {
                 .setMessage(message)
                 .setPositiveButton(R.string.ok, null)
                 .show();
-    }
-
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == Constants.REQUEST_DIRECTORY) {
-            if (resultCode == DirectoryChooserActivity.RESULT_CODE_DIR_SELECTED) {
-                mEditor.putString(Constants.STORAGE_ROOT, data
-                        .getStringExtra(DirectoryChooserActivity.RESULT_SELECTED_DIR));
-                mEditor.commit();
-                Constants.folderRoot = data
-                        .getStringExtra(DirectoryChooserActivity.RESULT_SELECTED_DIR);
-//                Constants.folderContainMetadata = Constants.folderRoot + "/" + Constants.FOLDER_NAME + "/";
-                Constants.folderContainMetadata = getFilesDir().getAbsolutePath() + "/";
-                final TextView description = (TextView) findViewById(R.id.textView11);
-                description.setText(Constants.folderRoot);
-            } else {
-                // Nothing selected
-            }
-        }
     }
 
     /**

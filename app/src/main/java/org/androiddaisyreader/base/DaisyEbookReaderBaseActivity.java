@@ -19,7 +19,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.preference.PreferenceManager;
@@ -95,12 +94,6 @@ public class DaisyEbookReaderBaseActivity extends AppCompatActivity implements O
                     1);
         }
 
-        SharedPreferences mPreferences = PreferenceManager
-                .getDefaultSharedPreferences(getApplicationContext());
-        Constants.folderRoot = mPreferences.getString(Constants.STORAGE_ROOT,
-                Environment.getExternalStorageDirectory().getAbsolutePath());
-//        Constants.folderContainMetadata = Constants.folderRoot
-//                + "/" + Constants.FOLDER_NAME + "/";
         Constants.folderContainMetadata = getFilesDir().getAbsolutePath() + "/";
     }
 
@@ -120,10 +113,6 @@ public class DaisyEbookReaderBaseActivity extends AppCompatActivity implements O
             layoutpars.screenBrightness = valueScreen / (float) numberToConvert;
             // apply attribute changes to this window
             window.setAttributes(layoutpars);
-            Constants.folderRoot = mPreferences.getString(Constants.STORAGE_ROOT,
-                    Environment.getExternalStorageDirectory().getAbsolutePath());
-//            Constants.folderContainMetadata = Constants.folderRoot
-//                    + "/" + Constants.FOLDER_NAME + "/";
             Constants.folderContainMetadata = getFilesDir().getAbsolutePath() + "/";
             if (!mTtsReady) {
                 startTts();

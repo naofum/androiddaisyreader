@@ -12,8 +12,6 @@ package org.androiddaisyreader.utils;
 public class Constants {
     /** The Constant MY_DATA_CHECK_CODE. */
     public static final int MY_DATA_CHECK_CODE = 1234;
-    /** The Constant REQUEST_DIRECTORY. */
-    public static final int REQUEST_DIRECTORY = 5678;
     /**
      * This key will help you to get value of number recent books from
      * SharedPreferences
@@ -82,8 +80,6 @@ public class Constants {
     public static final String HIGHLIGHT_COLOR = "highlightColor";
     /** This key will help you to get value of night mode from SharedPreferences */
     public static final String NIGHT_MODE = "nightMode";
-    /** storage root */
-    public static final String STORAGE_ROOT = "storageRoot";
     /** SAF scan folder URI (persistable) */
     public static final String SAF_SCAN_FOLDER_URI = "safScanFolderUri";
     /** File ncc of daisy book format 2.02 not cap */
@@ -242,14 +238,10 @@ public class Constants {
      * from sdcard
      */
     public static final String META_DATA_SCAN_BOOK_FILE_NAME = "metadata_scanbook.xml";
-    /** The name of folder contains all book downloaded */
-    public static final String FOLDER_DOWNLOADED = "/download";
     /** the name of folder contains metadata.xml, metadata_scanbook.xml */
     public static final String FOLDER_NAME = "dataDaisyBooks";
     /** the full path of folder contains metadata.xml, metadata_scanbook.xml */
     public static String folderContainMetadata = "";
-    /** the full path of root folder for storage*/
-    public static String folderRoot = "";
     /** The Constant DAISY_TEMP_MP3. */
     public static final String DAISY_TEMP_MP3 = "daisyTemp.mp3";
     /** If device connected by wifi, the value is 1 */

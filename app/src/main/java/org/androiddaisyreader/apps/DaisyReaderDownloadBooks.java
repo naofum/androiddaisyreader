@@ -76,8 +76,6 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
     private DaisyBookPagingAdapter mPagingAdapter;
     private DaisyBookInfo mDaisyBook;
     private EditText mTextSearch;
-    public static final String PATH = Environment.getExternalStorageDirectory().toString()
-            + Constants.FOLDER_DOWNLOADED + "/";
 
     private DownloadManager downloadManager;
     private BroadcastReceiver mDownloadReceiver;
@@ -209,22 +207,6 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
             PrivateException ex = new PrivateException(e, DaisyReaderDownloadBooks.this);
             ex.writeLogException();
         }
-    }
-
-    /**
-     * Create folder if not exists
-     *
-     * @return
-     */
-    private boolean checkFolderIsExist() {
-        boolean result = false;
-        String path = ("".equals(Constants.folderRoot) ? PATH : Constants.folderRoot + Constants.FOLDER_DOWNLOADED + "/"); // 20180710
-        File folder = new File(path);
-        result = folder.exists();
-        if (!result) {
-            result = folder.mkdir();
-        }
-        return result;
     }
 
     /**
@@ -469,32 +451,30 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
             }
         }
 
-        if (checkFolderIsExist()) {
-                String link = mDaisyBook.getPath();
+        String link = mDaisyBook.getPath();
 
-                StorageChecker.checkStorage(link, this, result -> {
-                    switch (result) {
-                        case 1:
-                            // 空き容量あり
-                            doDownloadManager(mDaisyBook);
-                            break;
-                        case 0:
-                            // 空き容量なし
-                            intent.pushToDialog(DaisyReaderDownloadBooks.this
-                                            .getString(R.string.error_not_enough_space),
-                                    DaisyReaderDownloadBooks.this.getString(R.string.error_title),
-                                    R.raw.error, false, false, null);
-                            break;
-                        case 2:
-                            // エラー
-                            intent.pushToDialog(DaisyReaderDownloadBooks.this
-                                            .getString(R.string.error_cannot_dowload),
-                                    DaisyReaderDownloadBooks.this.getString(R.string.error_title),
-                                    R.raw.error, false, false, null);
-                            break;
-                    }
-                });
+        StorageChecker.checkStorage(link, this, result -> {
+            switch (result) {
+                case 1:
+                    // 空き容量あり
+                    doDownloadManager(mDaisyBook);
+                    break;
+                case 0:
+                    // 空き容量なし
+                    intent.pushToDialog(DaisyReaderDownloadBooks.this
+                                    .getString(R.string.error_not_enough_space),
+                            DaisyReaderDownloadBooks.this.getString(R.string.error_title),
+                            R.raw.error, false, false, null);
+                    break;
+                case 2:
+                    // エラー
+                    intent.pushToDialog(DaisyReaderDownloadBooks.this
+                                    .getString(R.string.error_cannot_dowload),
+                            DaisyReaderDownloadBooks.this.getString(R.string.error_title),
+                            R.raw.error, false, false, null);
+                    break;
             }
+        });
     }
 
     /**
