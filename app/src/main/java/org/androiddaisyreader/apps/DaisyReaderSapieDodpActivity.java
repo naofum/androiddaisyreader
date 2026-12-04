@@ -14,12 +14,14 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.github.library.dodp.download.ContentDownloader;
 import com.github.library.dodp.model.Announcements;
 import com.github.library.dodp.model.ContentItem;
 import com.github.library.dodp.model.ContentList;
@@ -71,6 +73,7 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
     private static final int CLICK_ID_ISSUED_LIST = 100001;
     private static final int CLICK_ID_INPUT_SUBMIT = 100002;
     private static final int CLICK_ID_BACK = 100003;
+    private static final int CLICK_ID_DOWNLOAD_CANCEL = 100004;
 
     /** お知らせのプレビューの最大文字数。 */
     private static final int ANNOUNCEMENT_PREVIEW_MAX = 40;
@@ -96,7 +99,10 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
     // ダウンロード進捗表示
     private TextView downloadProgressText;
     private ProgressBar downloadProgressBar;
+    private ImageButton downloadCancelButton;
     private final AtomicBoolean downloading = new AtomicBoolean(false);
+    private final AtomicBoolean downloadCancelled = new AtomicBoolean(false);
+    private volatile ContentDownloader currentDownloader;
     // 進捗更新の間引き用（ダウンロードスレッドからのみ更新）
     private long lastProgressPostMillis;
     private int lastProgressPercent = -1;
@@ -217,13 +223,40 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         downloadProgressText.setPadding(0, pad / 2, 0, 0);
         root.addView(downloadProgressText);
 
+        // プログレスバーと、その右横の小さいキャンセルボタン（太い×）。
+        LinearLayout downloadProgressRow = new LinearLayout(this);
+        downloadProgressRow.setOrientation(LinearLayout.HORIZONTAL);
+        downloadProgressRow.setGravity(Gravity.CENTER_VERTICAL);
+
         downloadProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         downloadProgressBar.setMax(100);
         downloadProgressBar.setIndeterminate(true);
         downloadProgressBar.setVisibility(View.GONE);
         downloadProgressBar.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(downloadProgressBar);
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        downloadProgressRow.addView(downloadProgressBar);
+
+        downloadCancelButton = new ImageButton(this);
+        downloadCancelButton.setImageResource(R.drawable.ic_cancel_thick);
+        downloadCancelButton.setContentDescription(getString(R.string.sapie_download_cancel));
+        downloadCancelButton.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        downloadCancelButton.setPadding(pad, pad, pad, pad);
+        int minTouchSize = (int) (48 * getResources().getDisplayMetrics().density);
+        downloadCancelButton.setMinimumWidth(minTouchSize);
+        downloadCancelButton.setMinimumHeight(minTouchSize);
+        TypedValue selectableBackground = new TypedValue();
+        if (getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, selectableBackground, true)) {
+            downloadCancelButton.setBackgroundResource(selectableBackground.resourceId);
+        }
+        downloadCancelButton.setVisibility(View.GONE);
+        setDoubleClickButton(downloadCancelButton, CLICK_ID_DOWNLOAD_CANCEL,
+                getString(R.string.sapie_download_cancel), this::cancelDownload);
+        downloadProgressRow.addView(downloadCancelButton,
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(downloadProgressRow);
 
         backButton = new Button(this);
         backButton.setText(R.string.sapie_menu_back);
@@ -244,11 +277,20 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
      */
     private void setDoubleClickButton(final Button button, final int clickId,
                                       final Runnable action) {
+        setDoubleClickButton(button, clickId, button.getText(), action);
+    }
+
+    /**
+     * ボタンをダブルタップで実行、シングルタップで指定ラベルを読み上げにする。
+     * 表示が記号（×など）の場合でも、読み上げラベルを別に指定できる。
+     */
+    private void setDoubleClickButton(final View button, final int clickId,
+                                      final CharSequence spokenLabel, final Runnable action) {
         button.setOnClickListener(v -> {
             if (handleClickItem(clickId)) {
                 action.run();
             } else {
-                speakTextOnHandler(button.getText().toString());
+                speakTextOnHandler(spokenLabel.toString());
             }
         });
     }
@@ -675,8 +717,10 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
 
         final String contentId = item.getId();
         executor.execute(() -> {
+            boolean issued = false;
             try {
-                boolean issued = client.issueContent(contentId);
+                issued = client.issueContent(contentId);
+                checkDownloadCancelled();
                 if (!issued) {
                     runOnUiThread(() -> {
                         speakText(getString(R.string.sapie_limit_reached));
@@ -687,10 +731,14 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
                 }
 
                 ContentMetadata metadata = client.getContentMetadata(contentId);
+                checkDownloadCancelled();
                 String title = resolveTitle(metadata, label);
 
                 Resources resources = client.getContentResources(contentId);
+                checkDownloadCancelled();
                 File downloadedFile = downloadResources(contentId, resources);
+                // zip 作成後・保存前に、直前に押されたキャンセルを反映する。
+                checkDownloadCancelled();
                 if (downloadedFile == null) {
                     throw new java.io.IOException("No downloadable resource for " + contentId);
                 }
@@ -731,12 +779,28 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
                     startActivity(downloaded);
                 });
             } catch (Exception e) {
-                org.androiddaisyreader.utils.LogFile.e(TAG, "Sapie DODP download failed", e);
-                runOnUiThread(() -> {
-                    speakText(getString(R.string.error_cannot_dowload));
-                    showErrorWithLogSend(R.string.error_cannot_dowload, e,
-                            createDodpErrorExtras("borrow"));
-                });
+                if (downloadCancelled.get()) {
+                    org.androiddaisyreader.utils.LogFile.d(TAG,
+                            "Sapie DODP download cancelled: contentId=" + contentId);
+                    cleanupPartialDownload(contentId);
+                    if (issued) {
+                        // 貸出済みの場合は返却して貸出枠を戻す。
+                        requestReturnAfterDownload(contentId);
+                    }
+                    runOnUiThread(() -> {
+                        String message = getString(R.string.sapie_download_canceled);
+                        Toast.makeText(DaisyReaderSapieDodpActivity.this,
+                                message, Toast.LENGTH_LONG).show();
+                        speakText(message);
+                    });
+                } else {
+                    org.androiddaisyreader.utils.LogFile.e(TAG, "Sapie DODP download failed", e);
+                    runOnUiThread(() -> {
+                        speakText(getString(R.string.error_cannot_dowload));
+                        showErrorWithLogSend(R.string.error_cannot_dowload, e,
+                                createDodpErrorExtras("borrow"));
+                    });
+                }
             } finally {
                 downloading.set(false);
                 runOnUiThread(this::hideDownloadProgress);
@@ -753,15 +817,21 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         lastProgressPostMillis = 0;
         lastProgressPercent = -1;
         lastProgressIndex = -1;
+        downloadCancelled.set(false);
+        currentDownloader = null;
         downloadProgressBar.setIndeterminate(true);
         downloadProgressBar.setVisibility(View.VISIBLE);
         downloadProgressText.setText(R.string.message_downloading_file);
         downloadProgressText.setVisibility(View.VISIBLE);
+        downloadCancelButton.setEnabled(true);
+        downloadCancelButton.setVisibility(View.VISIBLE);
     }
 
     private void hideDownloadProgress() {
         downloadProgressBar.setVisibility(View.GONE);
         downloadProgressText.setVisibility(View.GONE);
+        downloadCancelButton.setEnabled(true);
+        downloadCancelButton.setVisibility(View.GONE);
     }
 
     /** 保存処理など、進捗が分からない段階で不確定表示に戻す。任意のスレッドから呼べる。 */
@@ -769,7 +839,29 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         runOnUiThread(() -> {
             downloadProgressBar.setIndeterminate(true);
             downloadProgressText.setText(R.string.message_downloading_file);
+            // 通信が終わった後（zip作成・保存）はキャンセル不可。
+            downloadCancelButton.setVisibility(View.GONE);
         });
+    }
+
+    /**
+     * ダウンロードのキャンセル。実行中の通信を中断し、部分ファイルは呼び出し側で削除する。
+     * UI スレッドから呼ぶ。
+     */
+    private void cancelDownload() {
+        if (!downloading.get() || downloadCancelled.get()) {
+            return;
+        }
+        downloadCancelled.set(true);
+        downloadCancelButton.setEnabled(false);
+        downloadProgressBar.setIndeterminate(true);
+        downloadProgressText.setText(R.string.sapie_download_cancelling);
+        speakText(getString(R.string.sapie_download_cancelling));
+
+        ContentDownloader downloader = currentDownloader;
+        if (downloader != null) {
+            downloader.cancel();
+        }
     }
 
     /**
@@ -778,6 +870,9 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
      * 一定間隔(200ms)以上空けて行う。
      */
     private void postDownloadProgress(int fileIndex, int fileCount, int percent) {
+        if (downloadCancelled.get()) {
+            return;
+        }
         long now = android.os.SystemClock.uptimeMillis();
         boolean changed = percent != lastProgressPercent || fileIndex != lastProgressIndex;
         if (!changed || now - lastProgressPostMillis < PROGRESS_POST_INTERVAL_MS) {
@@ -802,6 +897,7 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         if (resources == null || resources.getResources() == null || resources.getResources().isEmpty()) {
             return null;
         }
+        checkDownloadCancelled();
 
         org.androiddaisyreader.utils.LogFile.d(TAG, "Downloading " + resources.getResources().size()
                 + " resource(s) for contentId=" + contentId);
@@ -824,67 +920,96 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         }
         contentDir.mkdirs();
 
-        com.github.library.dodp.download.ContentDownloader downloader =
-                new com.github.library.dodp.download.ContentDownloader();
-
-        // 全体進捗の分母。全リソースのサイズが分かる場合はバイト基準、そうでなければファイル数基準。
-        final int count = resources.getResources().size();
-        long plannedSum = 0;
-        boolean sizesKnown = true;
-        for (Resource r : resources.getResources()) {
-            if (r.getSize() > 0) {
-                plannedSum += r.getSize();
-            } else {
-                sizesKnown = false;
+        ContentDownloader downloader = new ContentDownloader();
+        currentDownloader = downloader;
+        try {
+            // 全体進捗の分母。全リソースのサイズが分かる場合はバイト基準、そうでなければファイル数基準。
+            final int count = resources.getResources().size();
+            long plannedSum = 0;
+            boolean sizesKnown = true;
+            for (Resource r : resources.getResources()) {
+                if (r.getSize() > 0) {
+                    plannedSum += r.getSize();
+                } else {
+                    sizesKnown = false;
+                }
             }
+            final long plannedTotal = plannedSum;
+            final boolean bytesMode = sizesKnown;
+            long doneBytes = 0;   // 完了済みファイルの実サイズ合計
+            int fileIndex = 0;
+
+            // 全リソースを localURI の相対パス構造を保ってダウンロード
+            for (Resource resource : resources.getResources()) {
+                checkDownloadCancelled();
+                fileIndex++;
+                final int index = fileIndex;
+                final long base = doneBytes;
+                String localName = resource.getLocalUri();
+                if (localName == null || localName.isEmpty()) {
+                    localName = fallbackResourceName(resource);
+                }
+                File dest = new File(contentDir, sanitizePath(localName));
+                File parent = dest.getParentFile();
+                if (parent != null && !parent.exists()) {
+                    parent.mkdirs();
+                }
+                postDownloadProgress(index, count,
+                        overallPercent(bytesMode, base, 0, 0, plannedTotal, index, count));
+                java.nio.file.Path result = downloader.download(resource, dest.toPath(), true,
+                        new com.github.library.dodp.download.DownloadProgressListener() {
+                            @Override
+                            public void onProgress(long downloadedBytes, long totalBytes) {
+                                postDownloadProgress(index, count, overallPercent(
+                                        bytesMode, base, downloadedBytes, totalBytes,
+                                        plannedTotal, index, count));
+                            }
+                        });
+                if (result == null || !result.toFile().exists()) {
+                    throw new java.io.IOException("Failed to download resource: "
+                            + org.androiddaisyreader.utils.LogFile.sanitizeUrl(resource.getUri()));
+                }
+                doneBytes += result.toFile().length();
+            }
+            checkDownloadCancelled();
+
+            // ここから先(zip 作成・保存)は進捗が分からないため不確定表示にする。
+            // キャンセルボタンもここで隠す。
+            setDownloadProgressIndeterminate();
+
+            // ダウンロードしたファイルを 1 つの zip に圧縮
+            File zipFile = new File(tempDir, safeContentId + ".zip");
+            createZipFromDirectory(contentDir, zipFile);
+
+            // 一時ディレクトリを削除
+            deleteDirectory(contentDir);
+
+            return zipFile;
+        } finally {
+            currentDownloader = null;
         }
-        final long plannedTotal = plannedSum;
-        final boolean bytesMode = sizesKnown;
-        long doneBytes = 0;   // 完了済みファイルの実サイズ合計
-        int fileIndex = 0;
+    }
 
-        // 全リソースを localURI の相対パス構造を保ってダウンロード
-        for (Resource resource : resources.getResources()) {
-            fileIndex++;
-            final int index = fileIndex;
-            final long base = doneBytes;
-            String localName = resource.getLocalUri();
-            if (localName == null || localName.isEmpty()) {
-                localName = fallbackResourceName(resource);
-            }
-            File dest = new File(contentDir, sanitizePath(localName));
-            File parent = dest.getParentFile();
-            if (parent != null && !parent.exists()) {
-                parent.mkdirs();
-            }
-            postDownloadProgress(index, count, overallPercent(bytesMode, base, 0, 0, plannedTotal, index, count));
-            java.nio.file.Path result = downloader.download(resource, dest.toPath(), true,
-                    new com.github.library.dodp.download.DownloadProgressListener() {
-                        @Override
-                        public void onProgress(long downloadedBytes, long totalBytes) {
-                            postDownloadProgress(index, count, overallPercent(
-                                    bytesMode, base, downloadedBytes, totalBytes,
-                                    plannedTotal, index, count));
-                        }
-                    });
-            if (result == null || !result.toFile().exists()) {
-                throw new java.io.IOException("Failed to download resource: "
-                        + org.androiddaisyreader.utils.LogFile.sanitizeUrl(resource.getUri()));
-            }
-            doneBytes += result.toFile().length();
+    /** キャンセル済みならダウンロード処理を中断する。 */
+    private void checkDownloadCancelled() throws IOException {
+        if (downloadCancelled.get()) {
+            throw new IOException("Download cancelled");
         }
+    }
 
-        // ここから先(zip 作成・保存)は進捗が分からないため不確定表示にする
-        setDownloadProgressIndeterminate();
-
-        // ダウンロードしたファイルを 1 つの zip に圧縮
+    /** キャンセルされたダウンロードの部分ファイル（展開ディレクトリ・zip）を削除する。 */
+    private void cleanupPartialDownload(String contentId) {
+        File tempDir = new File(getCacheDir(), "sapie");
+        String safeContentId = sanitizeFileName(contentId);
+        File contentDir = new File(tempDir, safeContentId);
+        if (contentDir.exists()) {
+            deleteDirectory(contentDir);
+        }
         File zipFile = new File(tempDir, safeContentId + ".zip");
-        createZipFromDirectory(contentDir, zipFile);
-
-        // 一時ディレクトリを削除
-        deleteDirectory(contentDir);
-
-        return zipFile;
+        if (zipFile.exists() && !zipFile.delete()) {
+            org.androiddaisyreader.utils.LogFile.d(TAG,
+                    "Failed to delete partial download: " + zipFile.getAbsolutePath());
+        }
     }
 
     /**

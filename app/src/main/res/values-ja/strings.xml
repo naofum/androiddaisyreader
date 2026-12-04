@@ -37,8 +37,12 @@
     <string name="message_exit_application">戻るボタンを押すと終了します</string>
     <string name="message_downloading_file">ファイルをダウンロードしています &#x2026;</string>
     <string name="sapie_download_progress">ダウンロード中 %1$d/%2$d ファイル（%3$d%%）</string>
+    <string name="sapie_download_cancel">キャンセル</string>
+    <string name="sapie_download_cancelling">キャンセルしています…</string>
+    <string name="sapie_download_canceled">ダウンロードをキャンセルしました</string>
     <string name="message_confirm_exit_download">ダウンロードを終了してもよろしいですか?</string>
     <string name="night_mode">夜間モード</string>
+    <string name="skippable_structures">読み飛ばしを有効にする(ページ番号など)</string>
     <string name="next_section">次の章</string>
     <string name="next_sentence">次のぶん</string>
     <string name="ok">OK</string>

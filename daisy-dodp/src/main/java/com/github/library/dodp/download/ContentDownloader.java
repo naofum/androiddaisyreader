@@ -1,6 +1,7 @@
 package com.github.library.dodp.download;
 
 import com.github.library.dodp.model.Resource;
+import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -37,6 +38,11 @@ public final class ContentDownloader {
 
     private final OkHttpClient httpClient;
 
+    /** 実行中の HTTP 呼び出し。キャンセル時に interrupt するために保持する。 */
+    private volatile Call currentCall;
+    /** キャンセル済みか。呼び出し前にキャンセルされた場合にも次の通信を中断する。 */
+    private volatile boolean cancelled;
+
     public ContentDownloader() {
         this(new OkHttpClient.Builder()
                 .followRedirects(true)
@@ -46,6 +52,18 @@ public final class ContentDownloader {
 
     public ContentDownloader(OkHttpClient httpClient) {
         this.httpClient = httpClient;
+    }
+
+    /**
+     * 実行中のダウンロードを中断する。複数スレッドから呼ばれてもよい。
+     * 以後の {@link #download} 呼び出しも即座に失敗する。
+     */
+    public void cancel() {
+        cancelled = true;
+        Call call = currentCall;
+        if (call != null) {
+            call.cancel();
+        }
     }
 
     public Path download(Resource resource, Path destination) throws IOException {
@@ -60,12 +78,16 @@ public final class ContentDownloader {
      */
     public Path download(Resource resource, Path destination, boolean resume,
                          DownloadProgressListener listener) throws IOException {
+        if (cancelled) {
+            throw new IOException("Download cancelled");
+        }
+
         long existing = resume && Files.exists(destination) ? Files.size(destination) : 0L;
 
         Request request = buildRequest(resource, existing);
         Response response;
         try {
-            response = httpClient.newCall(request).execute();
+            response = execute(request);
         } catch (IOException e) {
             if (listener != null) {
                 listener.onFailed(e);
@@ -80,7 +102,7 @@ public final class ContentDownloader {
                 response.close();
                 Files.deleteIfExists(destination);
                 Request freshRequest = buildRequest(resource, 0L);
-                try (Response freshResponse = httpClient.newCall(freshRequest).execute()) {
+                try (Response freshResponse = execute(freshRequest)) {
                     if (freshResponse.code() != 200) {
                         throw new IOException("Unexpected HTTP status " + freshResponse.code()
                                 + " after 416 for " + resource.getUri());
@@ -97,6 +119,25 @@ public final class ContentDownloader {
             throw new IOException("Unexpected HTTP status " + status + " for " + resource.getUri());
         } finally {
             response.close();
+            currentCall = null;
+        }
+    }
+
+    /**
+     * HTTP 呼び出しを実行する。{@link #cancel()} との競合を避けるため、
+     * 呼び出しを保持してからキャンセル済みかを再確認する。
+     */
+    private Response execute(Request request) throws IOException {
+        Call call = httpClient.newCall(request);
+        currentCall = call;
+        if (cancelled) {
+            call.cancel();
+        }
+        try {
+            return call.execute();
+        } catch (IOException e) {
+            currentCall = null;
+            throw e;
         }
     }
 
@@ -144,6 +185,9 @@ public final class ContentDownloader {
             byte[] buffer = new byte[8192];
             int read;
             while ((read = in.read(buffer)) >= 0) {
+                if (cancelled) {
+                    throw new IOException("Download cancelled");
+                }
                 out.write(buffer, 0, read);
                 downloaded += read;
                 if (listener != null) {
