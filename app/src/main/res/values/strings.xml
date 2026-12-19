@@ -143,6 +143,7 @@
     <string name="sapie_login_checking">Checking login…</string>
     <string name="sapie_login_success">Login succeeded</string>
     <string name="sapie_login_failure">Login failed</string>
+    <string name="sapie_login_input_changed">Input changed. Please check again.</string>
     <string name="sapie_search_title">Title</string>
     <string name="sapie_search_author">Author</string>
     <string name="sapie_search_no_result">No results found</string>

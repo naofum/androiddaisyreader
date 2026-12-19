@@ -142,6 +142,7 @@
     <string name="sapie_login_checking">ログイン確認中 &#x2026;</string>
     <string name="sapie_login_success">ログインに成功しました</string>
     <string name="sapie_login_failure">ログインに失敗しました</string>
+    <string name="sapie_login_input_changed">入力内容が変更されました。もう一度確認してください</string>
     <string name="sapie_search_title">タイトル</string>
     <string name="sapie_search_author">著者</string>
     <string name="sapie_search_no_result">該当する資料がありません</string>

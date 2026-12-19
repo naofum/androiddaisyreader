@@ -134,6 +134,7 @@
     <string name="sapie_login_checking">正在確認登入…</string>
     <string name="sapie_login_success">登入成功</string>
     <string name="sapie_login_failure">登入失敗</string>
+    <string name="sapie_login_input_changed">輸入內容已變更，請重新確認</string>
     <string name="sapie_search_title">標題</string>
     <string name="sapie_search_author">作者</string>
     <string name="sapie_search_no_result">找不到結果</string>

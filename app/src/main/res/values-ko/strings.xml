@@ -134,6 +134,7 @@
     <string name="sapie_login_checking">로그인 확인 중…</string>
     <string name="sapie_login_success">로그인에 성공했습니다</string>
     <string name="sapie_login_failure">로그인에 실패했습니다</string>
+    <string name="sapie_login_input_changed">입력 내용이 변경되었습니다. 다시 확인해 주세요.</string>
     <string name="sapie_search_title">제목</string>
     <string name="sapie_search_author">저자</string>
     <string name="sapie_search_no_result">검색 결과가 없습니다</string>

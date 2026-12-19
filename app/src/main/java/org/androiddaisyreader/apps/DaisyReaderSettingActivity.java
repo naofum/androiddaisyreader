@@ -83,6 +83,8 @@ public class DaisyReaderSettingActivity extends DaisyEbookReaderBaseActivity {
     private LayoutParams layoutpars;
     private ActivityResultLauncher<Uri> mScanFolderPickerLauncher;
     private TextView mScanFolderPath;
+    /** サピエログイン確認の世代。古い確認結果を画面へ反映しないために使う。 */
+    private int sapieLoginRequestId;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -621,21 +623,7 @@ public class DaisyReaderSettingActivity extends DaisyEbookReaderBaseActivity {
             edtPassword.setText(savedPw);
         }
 
-        // フォーカスが外れた時に保存
-        View.OnFocusChangeListener saveListener = (v, hasFocus) -> {
-            if (!hasFocus) {
-                String loginId = edtLoginId.getText().toString().trim();
-                String password = edtPassword.getText().toString().trim();
-                if (!loginId.isEmpty() && !password.isEmpty()) {
-                    org.androiddaisyreader.utils.SapiePreferences.save(
-                            getApplicationContext(), loginId, password);
-                }
-            }
-        };
-        edtLoginId.setOnFocusChangeListener(saveListener);
-        edtPassword.setOnFocusChangeListener(saveListener);
-
-        // 確認ボタン: ログイン確認して成功/失敗のダイアログを表示
+        // 確認ボタン: DODP認証で確認し、成功時のみ認証情報を保存する。
         btnLoginCheck.setOnClickListener(v -> {
             String loginId = edtLoginId.getText().toString().trim();
             String password = edtPassword.getText().toString().trim();
@@ -643,26 +631,64 @@ public class DaisyReaderSettingActivity extends DaisyEbookReaderBaseActivity {
                 showSapieLoginDialog(getString(R.string.sapie_login_failure));
                 return;
             }
-            org.androiddaisyreader.utils.SapiePreferences.save(
-                    getApplicationContext(), loginId, password);
+            if (!btnLoginCheck.isEnabled()) {
+                return;
+            }
+            btnLoginCheck.setEnabled(false);
+            final int requestId = ++sapieLoginRequestId;
 
             Toast.makeText(DaisyReaderSettingActivity.this,
                     getString(R.string.sapie_login_checking), Toast.LENGTH_SHORT).show();
 
             new Thread(() -> {
-                final String message = checkSapieLogin(loginId, password);
-                runOnUiThread(() -> showSapieLoginDialog(message));
-            }).start();
+                final boolean success = checkSapieLogin(loginId, password);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    if (requestId != sapieLoginRequestId) {
+                        return;
+                    }
+                    btnLoginCheck.setEnabled(true);
+
+                    String currentId = edtLoginId.getText().toString().trim();
+                    String currentPassword = edtPassword.getText().toString().trim();
+                    if (!loginId.equals(currentId) || !password.equals(currentPassword)) {
+                        // 確認中に編集された古い結果は保存・表示しない。
+                        showSapieLoginDialog(getString(R.string.sapie_login_input_changed));
+                        return;
+                    }
+
+                    if (success) {
+                        org.androiddaisyreader.utils.SapiePreferences.save(
+                                getApplicationContext(), loginId, password);
+                        showSapieLoginDialog(getString(R.string.sapie_login_success));
+                    } else {
+                        showSapieLoginDialog(getString(R.string.sapie_login_failure));
+                    }
+                });
+            }, "SapieLoginCheck").start();
         });
     }
 
-    private String checkSapieLogin(String loginId, String password) {
-        try (org.androiddaisyreader.sapieconvert.SapieLibraryClient client =
-                     new org.androiddaisyreader.sapieconvert.SapieLibraryClient(loginId, password)) {
-            client.login();
-            return getString(R.string.sapie_login_success);
+    /**
+     * サピエDODPへ実際にログオンして認証情報を確認する。
+     * 認証失敗・通信エラー・SOAP障害はすべて false とする。
+     */
+    private boolean checkSapieLogin(String loginId, String password) {
+        try (org.androiddaisyreader.sapie.SapieDodpClient client =
+                     new org.androiddaisyreader.sapie.SapieDodpClient(loginId, password)) {
+            boolean loggedIn = client.logOn();
+            if (loggedIn) {
+                try {
+                    // 確認用セッションは残さない。ログオフ失敗は認証結果に影響させない。
+                    client.logOff();
+                } catch (Exception ignored) {
+                }
+            }
+            return loggedIn;
         } catch (Exception e) {
-            return getString(R.string.sapie_login_failure);
+            return false;
         }
     }
 
@@ -672,6 +698,13 @@ public class DaisyReaderSettingActivity extends DaisyEbookReaderBaseActivity {
                 .setMessage(message)
                 .setPositiveButton(R.string.ok, null)
                 .show();
+    }
+
+    @Override
+    protected void onDestroy() {
+        // 確認完了後に破棄済み画面へ結果を反映しない。
+        sapieLoginRequestId++;
+        super.onDestroy();
     }
 
     /**

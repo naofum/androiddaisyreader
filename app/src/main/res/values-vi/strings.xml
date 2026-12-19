@@ -134,6 +134,7 @@
     <string name="sapie_login_checking">Đang kiểm tra đăng nhập…</string>
     <string name="sapie_login_success">Đăng nhập thành công</string>
     <string name="sapie_login_failure">Đăng nhập thất bại</string>
+    <string name="sapie_login_input_changed">Nội dung nhập đã thay đổi. Vui lòng kiểm tra lại.</string>
     <string name="sapie_search_title">Tiêu đề</string>
     <string name="sapie_search_author">Tác giả</string>
     <string name="sapie_search_no_result">Không tìm thấy kết quả</string>
