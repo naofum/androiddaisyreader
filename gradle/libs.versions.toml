@@ -1,5 +1,5 @@
 [versions]
-agp = "9.3.3"
+agp = "9.5.3"
 apacheCommonsLang3 = "3.9"
 appcompatVersion = "1.0.2"
 commonsIo = "2.13.0"
