@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -281,6 +282,169 @@ public class DaisySnippet extends Snippet {
         // the ID since these IDs are only truly unique in the context of the
         // filename...
         return id;
+    }
+
+    /**
+     * 直前のスニペットと同じブロック（同じ段落など）内のインライン要素なら true。
+     * 元HTMLで句読点ごとにspanが分割されていても、段落内なら改行させないために使う。
+     */
+    @Override
+    public boolean continuesLineFrom(Snippet previous) {
+        if (!(previous instanceof DaisySnippet)) {
+            return false;
+        }
+        DaisySnippet prev = (DaisySnippet) previous;
+        if (doc == null || prev.doc != doc) {
+            return false;
+        }
+        Element currentElement = doc.getElementById(id);
+        Element previousElement = prev.doc.getElementById(prev.id);
+        if (currentElement == null || previousElement == null
+                || currentElement == previousElement) {
+            return false;
+        }
+        Element currentBlock = findBlockContainer(currentElement);
+        Element previousBlock = findBlockContainer(previousElement);
+        if (currentBlock == null || currentBlock != previousBlock) {
+            return false;
+        }
+        return !hasLineBreakBetween(previousElement, currentElement);
+    }
+
+    /**
+     * 同じXHTML内でブロック境界をまたぐ場合、元の段落先頭の全角空白や
+     * 空段落（<p><br/></p>など）を表示用の改行・空白として復元する。
+     */
+    @Override
+    public String getDisplayPrefix(Snippet previous) {
+        Element currentElement = doc != null ? doc.getElementById(id) : null;
+        if (currentElement == null) {
+            return super.getDisplayPrefix(previous);
+        }
+        Element currentBlock = findBlockContainer(currentElement);
+        if (currentBlock == null) {
+            return super.getDisplayPrefix(previous);
+        }
+        if (previous instanceof DaisySnippet) {
+            DaisySnippet prev = (DaisySnippet) previous;
+            if (prev.doc == doc) {
+                Element previousElement = prev.doc.getElementById(prev.id);
+                if (previousElement != null) {
+                    Element previousBlock = findBlockContainer(previousElement);
+                    if (previousBlock == currentBlock) {
+                        return hasLineBreakBetween(previousElement, currentElement)
+                                ? "\n" : "";
+                    }
+                    if (previousBlock != null) {
+                        return "\n" + blankBlocksBetween(previousBlock, currentBlock)
+                                + leadingBlockWhitespace(currentBlock);
+                    }
+                }
+            }
+        }
+        return super.getDisplayPrefix(previous) + leadingBlockWhitespace(currentBlock);
+    }
+
+    private boolean hasLineBreakBetween(Element previousElement, Element currentElement) {
+        if (previousElement.parent() != currentElement.parent()) {
+            return false;
+        }
+        for (Node node = previousElement.nextSibling(); node != null
+                && node != currentElement; node = node.nextSibling()) {
+            if (node instanceof Element
+                    && "br".equalsIgnoreCase(((Element) node).tagName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 直前・現在のブロック間に、テキストも画像も持たない空段落があれば
+     * その数だけ改行を返す。
+     */
+    private String blankBlocksBetween(Element previousBlock, Element currentBlock) {
+        if (previousBlock.parent() != currentBlock.parent()) {
+            return "";
+        }
+        StringBuilder newlines = new StringBuilder();
+        for (Node node = previousBlock.nextSibling(); node != null
+                && node != currentBlock; node = node.nextSibling()) {
+            if (node instanceof Element) {
+                Element element = (Element) node;
+                if (isBlockElement(element.tagName())
+                        && element.select("img").isEmpty()
+                        && element.text().trim().isEmpty()) {
+                    newlines.append('\n');
+                }
+            }
+        }
+        return newlines.toString();
+    }
+
+    /**
+     * 段落先頭にある全角空白などの可視空白を返す。
+     * ソース整形用のASCII空白・改行は表示に含めない。
+     */
+    private String leadingBlockWhitespace(Element block) {
+        StringBuilder whitespace = new StringBuilder();
+        for (Node node : block.childNodes()) {
+            if (!(node instanceof TextNode)) {
+                break;
+            }
+            String text = ((TextNode) node).getWholeText();
+            for (int i = 0; i < text.length(); i++) {
+                char c = text.charAt(i);
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+                    continue;
+                }
+                if (Character.isSpaceChar(c)) {
+                    whitespace.append(c);
+                } else {
+                    return whitespace.toString();
+                }
+            }
+        }
+        return whitespace.toString();
+    }
+
+    private Element findBlockContainer(Element element) {
+        Element current = element;
+        while (current != null) {
+            if (isBlockElement(current.tagName())) {
+                return current;
+            }
+            current = current.parent();
+        }
+        return null;
+    }
+
+    private static boolean isBlockElement(String tagName) {
+        switch (tagName.toLowerCase(Locale.ROOT)) {
+            case "p":
+            case "div":
+            case "h1":
+            case "h2":
+            case "h3":
+            case "h4":
+            case "h5":
+            case "h6":
+            case "li":
+            case "blockquote":
+            case "pre":
+            case "section":
+            case "article":
+            case "header":
+            case "footer":
+            case "table":
+            case "tr":
+            case "td":
+            case "th":
+            case "body":
+                return true;
+            default:
+                return false;
+        }
     }
 
     /**

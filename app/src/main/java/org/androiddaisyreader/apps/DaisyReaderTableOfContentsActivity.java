@@ -160,7 +160,7 @@ public class DaisyReaderTableOfContentsActivity extends DaisyEbookReaderBaseActi
     @Override
     protected void onResume() {
         super.onResume();
-        speakText(getString(R.string.title_activity_daisy_reader_table_of_contents));
+        speakUiText(getString(R.string.title_activity_daisy_reader_table_of_contents));
     }
 
     private OnItemClickListener itemContentsClick = new OnItemClickListener() {

@@ -527,7 +527,7 @@ public class DaisyReaderSettingActivity extends DaisyEbookReaderBaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        speakText(getString(R.string.title_activity_daisy_reader_setting));
+        speakUiText(getString(R.string.title_activity_daisy_reader_setting));
     }
 
     /**

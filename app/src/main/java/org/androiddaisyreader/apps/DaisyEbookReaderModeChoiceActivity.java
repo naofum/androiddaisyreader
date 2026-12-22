@@ -16,6 +16,9 @@ import android.widget.RelativeLayout;
 
 import com.github.naofum.androiddaisyreader.R;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 /**
  * This activity contains two mode "simple mode" and "visual mode".
  * 
@@ -27,6 +30,9 @@ public class DaisyEbookReaderModeChoiceActivity extends DaisyEbookReaderBaseActi
     private IntentController mIntentController;
     private String mPath;
     private SQLiteCurrentInformationHelper mSql;
+    private RelativeLayout mSimpleMode;
+    private RelativeLayout mVisualMode;
+    private final ExecutorService titleExecutor = Executors.newSingleThreadExecutor();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -36,13 +42,58 @@ public class DaisyEbookReaderModeChoiceActivity extends DaisyEbookReaderBaseActi
         mSql = SQLiteCurrentInformationHelper.getInstance(getApplicationContext());
         mIntentController = new IntentController(this);
 
-        RelativeLayout simpleMode = (RelativeLayout) this.findViewById(R.id.simpleMode);
-        simpleMode.setOnClickListener(modeClick);
-        RelativeLayout visualMode = (RelativeLayout) this.findViewById(R.id.visualMode);
-        visualMode.setOnClickListener(modeClick);
+        mSimpleMode = (RelativeLayout) this.findViewById(R.id.simpleMode);
+        mSimpleMode.setOnClickListener(modeClick);
+        mVisualMode = (RelativeLayout) this.findViewById(R.id.visualMode);
+        mVisualMode.setOnClickListener(modeClick);
 
         getSupportActionBar().setDisplayHomeAsUpEnabled(true);
-        getSupportActionBar().setTitle(getBookTitle());
+        getSupportActionBar().setTitle(R.string.app_name);
+        loadBookTitleAsync();
+    }
+
+    /**
+     * 書名取得（ZIPのキャッシュ作成を含む）はディスクI/Oと展開を伴うため、
+     * メインスレッドでは行わず完了後にモード選択を有効化する。
+     */
+    private void loadBookTitleAsync() {
+        mPath = getIntent().getStringExtra(Constants.DAISY_PATH);
+        if (mPath == null || mPath.trim().isEmpty()) {
+            return;
+        }
+        mSimpleMode.setEnabled(false);
+        mVisualMode.setEnabled(false);
+
+        final String path = mPath;
+        titleExecutor.execute(() -> {
+            String title = null;
+            Exception error = null;
+            try {
+                title = new DaisyBookUtil().getBookTitle(path, getApplicationContext());
+            } catch (Exception e) {
+                error = e;
+            }
+            final String loadedTitle = title;
+            final Exception loadError = error;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                mSimpleMode.setEnabled(true);
+                mVisualMode.setEnabled(true);
+                if (loadedTitle != null && !loadedTitle.isEmpty()) {
+                    getSupportActionBar().setTitle(loadedTitle);
+                }
+                if (loadError != null) {
+                    if (loadError instanceof PrivateException) {
+                        ((PrivateException) loadError).showDialogException(mIntentController);
+                    } else {
+                        new PrivateException(loadError, getApplicationContext(), path)
+                                .showDialogException(mIntentController);
+                    }
+                }
+            });
+        });
     }
 
     @Override
@@ -72,23 +123,6 @@ public class DaisyEbookReaderModeChoiceActivity extends DaisyEbookReaderBaseActi
             current.setActivity(getString(R.string.title_activity_daisy_ebook_reader));
             mSql.updateCurrentInformation(current);
         }
-    }
-
-    /**
-     * get book title on the top activity
-     */
-    private String getBookTitle() {
-        String titleOfBook = null;
-        mPath = getIntent().getStringExtra(Constants.DAISY_PATH);
-        if (mPath == null || mPath.trim().isEmpty()) {
-            return "";
-        }
-        try {
-            titleOfBook = new DaisyBookUtil().getBookTitle(mPath, getApplicationContext());
-        } catch (PrivateException e) {
-            e.showDialogException(mIntentController);
-        }
-        return titleOfBook;
     }
 
     private OnClickListener modeClick = new OnClickListener() {
@@ -122,13 +156,14 @@ public class DaisyEbookReaderModeChoiceActivity extends DaisyEbookReaderBaseActi
 
     @Override
     protected void onDestroy() {
+        titleExecutor.shutdownNow();
         super.onDestroy();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        speakText(getString(R.string.title_activity_daisy_ebook_reader));
+        speakUiText(getString(R.string.title_activity_daisy_ebook_reader));
     }
 
 }

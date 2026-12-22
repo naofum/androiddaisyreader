@@ -11,6 +11,7 @@ import okhttp3.ResponseBody;
 import org.androiddaisyreader.chattyconvert.exception.ChattyLibraryException;
 import org.androiddaisyreader.chattyconvert.model.Book;
 import org.androiddaisyreader.chattyconvert.model.BookDetail;
+import org.androiddaisyreader.chattyconvert.model.MyBoxBook;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -66,6 +67,8 @@ public class ChattyLibraryClient implements Closeable {
     private static final String LOGIN_URL = BASE_URL + "/library/login";
     private static final String BOOKS_URL = BASE_URL + "/library/books";
     private static final String CHATTYBOX_URL = BASE_URL + "/chattybox/";
+    private static final Pattern LIBRARY_COVER_PATTERN =
+            Pattern.compile("/library/storage/cover/(\\d+)/");
 
     private final String loginId;
     private final String password;
@@ -526,15 +529,141 @@ public class ChattyLibraryClient implements Closeable {
     }
 
 
+    // ========== MY本箱処理 ==========
+
+    /**
+     * MY本箱にある図書の一覧を取得する。
+     *
+     * @return MY本箱の図書リスト（MY本箱ページの表示順）
+     * @throws ChattyLibraryException 取得失敗時
+     */
+    public synchronized List<MyBoxBook> getMyBoxBooks() throws ChattyLibraryException {
+        ensureLoggedIn();
+        logger.info("MY本箱の図書一覧を取得します");
+        return parseMyBoxBooks(fetchMyBoxHtml());
+    }
+
+    private String fetchMyBoxHtml() throws ChattyLibraryException {
+        try {
+            Request myBoxRequest = new Request.Builder().url(CHATTYBOX_URL).get().build();
+            try (Response response = httpClient.newCall(myBoxRequest).execute()) {
+                if (!response.isSuccessful()) {
+                    throw new ChattyLibraryException(
+                            "MY本箱ページの取得に失敗しました: HTTP " + response.code());
+                }
+                ResponseBody body = response.body();
+                return body != null ? body.string() : "";
+            }
+        } catch (IOException e) {
+            throw new ChattyLibraryException("MY本箱ページ取得中にネットワークエラーが発生しました", e);
+        }
+    }
+
+    /**
+     * MY本箱ページのHTMLをパースして図書一覧を返す。
+     * 各 div.eachBook 内の最初の button.app_img の data-* 属性を使用する。
+     * モーダル内にも同じボタンがあるため、eachBookごとに最初の1件のみ採用する。
+     */
+    List<MyBoxBook> parseMyBoxBooks(String html) {
+        List<MyBoxBook> result = new ArrayList<>();
+        Set<Integer> seenIds = new HashSet<>();
+        Document doc = Jsoup.parse(html);
+        Elements books = doc.select("div.eachBook");
+
+        for (Element book : books) {
+            Element button = book.selectFirst("button.app_img[data-book-id]");
+            if (button == null) {
+                button = book.selectFirst("button.app_img[data-book-read-url]");
+            }
+            String readUrl = button != null ? button.attr("data-book-read-url").trim() : "";
+            int myBoxBookId = button != null
+                    ? parsePositiveInt(button.attr("data-book-id")) : 0;
+            if (myBoxBookId <= 0 && !readUrl.isEmpty()) {
+                myBoxBookId = extractMyBoxBookIdSafe(readUrl);
+            }
+            if (myBoxBookId <= 0 || !seenIds.add(myBoxBookId)) {
+                continue;
+            }
+
+            String title = button != null ? button.attr("data-book-title").trim() : "";
+            if (title.isEmpty()) {
+                Element titleEl = book.selectFirst("p.bookTitle");
+                title = titleEl != null ? titleEl.text().trim() : "";
+            }
+            String author = button != null ? button.attr("data-book-author").trim() : "";
+            if (author.isEmpty()) {
+                Element authorEl = book.selectFirst("p.bookAuthor");
+                author = authorEl != null ? authorEl.text().trim() : "";
+            }
+            String uuid = button != null ? button.attr("data-book-uuid").trim() : "";
+            String coverUrl = button != null ? button.attr("data-book-cover").trim() : "";
+            if (coverUrl.isEmpty()) {
+                Element img = book.selectFirst("div.bookImg img[src]");
+                coverUrl = img != null ? img.attr("src").trim() : "";
+            }
+            int libraryBookId = extractLibraryBookId(coverUrl);
+            if (readUrl.isEmpty()) {
+                readUrl = CHATTYBOX_URL + "books/read/" + myBoxBookId;
+            }
+            Element deleteTokenInput = book.selectFirst(
+                    "form[action$=/chattybox/books/delete/" + myBoxBookId
+                            + "] input[name=_token]");
+            String deleteToken = deleteTokenInput != null ? deleteTokenInput.attr("value") : "";
+            Element dateEl = book.selectFirst("p.bookVersion span");
+            String date = dateEl != null ? dateEl.text().trim() : "";
+
+            result.add(new MyBoxBook(myBoxBookId, libraryBookId, title, author, uuid,
+                    coverUrl, readUrl, deleteToken, date));
+        }
+        return result;
+    }
+
+    private int parsePositiveInt(String value) {
+        if (value == null) {
+            return 0;
+        }
+        try {
+            int parsed = Integer.parseInt(value.trim());
+            return parsed > 0 ? parsed : 0;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private int extractLibraryBookId(String coverUrl) {
+        if (coverUrl == null || coverUrl.isEmpty()) {
+            return 0;
+        }
+        Matcher matcher = LIBRARY_COVER_PATTERN.matcher(coverUrl);
+        return matcher.find() ? parsePositiveInt(matcher.group(1)) : 0;
+    }
+
+    private int extractMyBoxBookIdSafe(String readUrl) {
+        if (readUrl == null || readUrl.isEmpty()) {
+            return 0;
+        }
+        String[] parts = readUrl.split("/");
+        if (parts.length == 0) {
+            return 0;
+        }
+        String last = parts[parts.length - 1];
+        int queryIndex = last.indexOf('?');
+        if (queryIndex >= 0) {
+            last = last.substring(0, queryIndex);
+        }
+        return parsePositiveInt(last);
+    }
+
     // ========== ダウンロード処理 ==========
 
     /**
-     * 図書をダウンロードしてzipファイルとして保存する。
-     * MY本箱に入れる → ダウンロード → zip圧縮 → MY本箱から削除 の一連の処理を行う。
+     * 共有DAISY書庫の図書をダウンロードしてEPUBとして保存する。
+     * MY本箱に入っていない場合は一時追加 → ダウンロード → 削除を行う。
+     * もともとMY本箱に入っている図書は削除・再追加しない。
      *
-     * @param bookId    図書ID
+     * @param bookId    共有書庫側の図書ID
      * @param outputDir 出力先ディレクトリ
-     * @return 生成されたzipファイル
+     * @return 生成されたEPUBファイル
      * @throws ChattyLibraryException ダウンロード失敗時
      */
     public synchronized File download(int bookId, File outputDir) throws ChattyLibraryException {
@@ -554,24 +683,65 @@ public class ChattyLibraryClient implements Closeable {
             addToMyBox(bookId, detail.getToken());
         }
 
+        // 2. MY本箱ページを取得してエントリを探す
+        String myBoxHtml = fetchMyBoxHtml();
+        MyBoxEntry entry = findMyBoxEntry(myBoxHtml, bookId);
+        if (entry == null) {
+            throw new ChattyLibraryException("MY本箱に図書が見つかりません: bookId=" + bookId);
+        }
+
+        File epubFile = downloadEntry(entry, String.valueOf(bookId), outputDir);
+
+        // 3. 一時的に追加した図書だけMY本箱から削除する
+        if (!wasAlreadyInMyBox) {
+            removeFromMyBox(entry.myBoxBookId, entry.deleteToken);
+        }
+        return epubFile;
+    }
+
+    /**
+     * MY本箱にある図書を直接ダウンロードしてEPUBとして保存する。
+     * MY本箱への追加・削除は行わず、読書中のエントリを変更しない。
+     *
+     * @param myBoxBookId MY本箱側の図書ID
+     * @param outputDir   出力先ディレクトリ
+     * @return 生成されたEPUBファイル
+     * @throws ChattyLibraryException ダウンロード失敗時
+     */
+    public synchronized File downloadFromMyBox(int myBoxBookId, File outputDir)
+            throws ChattyLibraryException {
+        ensureLoggedIn();
+        logger.info("MY本箱からダウンロードします: myBoxBookId={}", myBoxBookId);
+
+        String myBoxHtml = fetchMyBoxHtml();
+        MyBoxEntry entry = null;
+        for (MyBoxBook book : parseMyBoxBooks(myBoxHtml)) {
+            if (book.getMyBoxBookId() == myBoxBookId) {
+                entry = new MyBoxEntry(book.getMyBoxBookId(), book.getReadUrl(),
+                        book.getDeleteToken());
+                break;
+            }
+        }
+        if (entry == null) {
+            throw new ChattyLibraryException(
+                    "MY本箱に図書が見つかりません: myBoxBookId=" + myBoxBookId);
+        }
+        return downloadEntry(entry, "mybox_" + myBoxBookId, outputDir);
+    }
+
+    /**
+     * MY本箱のエントリから本文・リソースを取得してEPUBに変換する。
+     */
+    private File downloadEntry(MyBoxEntry entry, String fileBaseName, File outputDir)
+            throws ChattyLibraryException {
+        File tempDir = new File(outputDir, "chattylib_temp_" + fileBaseName);
         try {
-            // 2. MY本箱ページを取得してダウンロードURLとトークンを取得
-            Request myBoxRequest = new Request.Builder().url(CHATTYBOX_URL).get().build();
-            String myBoxHtml;
-            try (Response response = httpClient.newCall(myBoxRequest).execute()) {
-                if (!response.isSuccessful()) {
-                    throw new ChattyLibraryException("MY本箱ページの取得に失敗しました: HTTP " + response.code());
-                }
-                ResponseBody body = response.body();
-                myBoxHtml = body != null ? body.string() : "";
+            deleteDirectory(tempDir);
+            if (!tempDir.exists()) {
+                tempDir.mkdirs();
             }
 
-            MyBoxEntry entry = findMyBoxEntry(myBoxHtml, bookId);
-            if (entry == null) {
-                throw new ChattyLibraryException("MY本箱に図書が見つかりません: bookId=" + bookId);
-            }
-
-            // 3. ダウンロードURLからメインHTMLを取得（UUIDをクエリパラメータに付与）
+            // ダウンロードURLからメインHTMLを取得（UUIDをクエリパラメータに付与）
             String readUuid = java.util.UUID.randomUUID().toString();
             String readUrlWithUuid = entry.readUrl + "?read=" + readUuid;
             logger.info("図書コンテンツをダウンロードします: {}", readUrlWithUuid);
@@ -580,60 +750,46 @@ public class ChattyLibraryClient implements Closeable {
                     .get()
                     .build();
             String contentHtml;
+            String contentBaseUrl;
             try (Response response = httpClient.newCall(readRequest).execute()) {
                 if (!response.isSuccessful()) {
-                    throw new ChattyLibraryException("図書コンテンツの取得に失敗しました: HTTP " + response.code());
+                    throw new ChattyLibraryException(
+                            "図書コンテンツの取得に失敗しました: HTTP " + response.code());
                 }
                 ResponseBody body = response.body();
                 contentHtml = body != null ? body.string() : "";
-            }
-
-            // 以降のリクエストで使用する Referer URL
-            String refererUrl = readUrlWithUuid;
-
-            // 4. 一時ディレクトリにファイルをダウンロード
-            File tempDir = new File(outputDir, "chattylib_temp_" + bookId);
-            if (!tempDir.exists()) {
-                tempDir.mkdirs();
+                // リダイレクト後の最終URLをリソース取得の基準ディレクトリにする
+                HttpUrl finalUrl = response.request().url();
+                HttpUrl baseUrl = finalUrl.resolve(".");
+                contentBaseUrl = baseUrl != null ? baseUrl.toString() : finalUrl.toString();
             }
 
             // メインHTMLを保存
             writeStringToFile(new File(tempDir, "index.html"), contentHtml);
 
             // リンクされたリソースをすべてダウンロード
-            // リソースのベースURLは /library/storage/book/{bookId}/reflow/
-            String resourceBaseUrl = BASE_URL + "/library/storage/book/" + bookId + "/reflow/";
-            downloadLinkedResources(contentHtml, resourceBaseUrl, tempDir, refererUrl);
+            downloadLinkedResources(contentHtml, contentBaseUrl, tempDir, readUrlWithUuid);
 
             // scripts/smil.js で参照されている音声ファイル(mp3)をダウンロード
-            downloadSmilAudio(resourceBaseUrl, tempDir, refererUrl);
+            downloadSmilAudio(contentBaseUrl, tempDir, readUrlWithUuid);
 
-            // 5. EPUB に変換
-            File epubFile = new File(outputDir, bookId + ".epub");
+            // EPUB に変換（smil.jsが無い等の変換失敗はダウンロードエラーとする）
+            File epubFile = new File(outputDir, fileBaseName + ".epub");
             try {
                 org.androiddaisyreader.chattyconvert.converter.ChattyEpubConverter converter =
                         new org.androiddaisyreader.chattyconvert.converter.ChattyEpubConverter();
                 converter.convert(tempDir, epubFile);
                 logger.info("EPUBファイルを作成しました: {}", epubFile.getAbsolutePath());
             } catch (org.androiddaisyreader.chattyconvert.exception.ChattyConvertException e) {
-                // EPUB変換失敗時はzipにフォールバック
-                logger.warn("EPUB変換に失敗しました。zipで保存します: {}", e.getMessage());
-                epubFile = new File(outputDir, bookId + ".zip");
-                createZip(tempDir, epubFile);
-                logger.info("zipファイルを作成しました: {}", epubFile.getAbsolutePath());
+                logger.warn("EPUB変換に失敗しました: {}", e.getMessage());
+                throw new ChattyLibraryException(
+                        "EPUBへの変換に失敗しました: " + e.getMessage(), e);
             }
-
-            // 6. 一時ディレクトリを削除
-            deleteDirectory(tempDir);
-
-            // 7. MY本箱から削除（もともと入っていた本は削除しない）
-            if (!wasAlreadyInMyBox) {
-                removeFromMyBox(entry.myBoxBookId, entry.deleteToken);
-            }
-
             return epubFile;
         } catch (IOException e) {
             throw new ChattyLibraryException("ダウンロード中にエラーが発生しました", e);
+        } finally {
+            deleteDirectory(tempDir);
         }
     }
 
@@ -660,39 +816,13 @@ public class ChattyLibraryClient implements Closeable {
      * 表紙画像のURL（/library/storage/cover/{図書ID}/cover.png）で本来の図書IDと照合する。
      */
     MyBoxEntry findMyBoxEntry(String html, int bookId) {
-        Document doc = Jsoup.parse(html);
-        Elements books = doc.select("div.eachBook");
-
-        for (Element book : books) {
-            // 表紙画像のURLから図書IDを判定
-            Element img = book.selectFirst("div.bookImg img[src]");
-            if (img != null) {
-                String src = img.attr("src");
-                // /library/storage/cover/{図書ID}/cover.png のパターン
-                if (src.contains("/cover/" + bookId + "/")) {
-                    Element button = book.selectFirst("button.app_img[data-book-id]");
-                    if (button == null) {
-                        continue;
-                    }
-                    String readUrl = button.attr("data-book-read-url");
-                    int myBoxBookId = extractMyBoxBookId(readUrl);
-
-                    // 削除フォームのトークンを取得
-                    Element deleteForm = book.selectFirst(
-                            "form[action$=/chattybox/books/delete/" + myBoxBookId + "] input[name=_token]");
-                    String deleteToken = deleteForm != null ? deleteForm.attr("value") : "";
-
-                    return new MyBoxEntry(myBoxBookId, readUrl, deleteToken);
-                }
+        for (MyBoxBook book : parseMyBoxBooks(html)) {
+            if (book.getLibraryBookId() == bookId) {
+                return new MyBoxEntry(book.getMyBoxBookId(), book.getReadUrl(),
+                        book.getDeleteToken());
             }
         }
         return null;
-    }
-
-    private int extractMyBoxBookId(String readUrl) {
-        // URL: https://chattylib.com/chattybox/books/read/24529
-        String[] parts = readUrl.split("/");
-        return Integer.parseInt(parts[parts.length - 1]);
     }
 
 

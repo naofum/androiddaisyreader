@@ -68,6 +68,56 @@ public class DaisySnippetTest extends TestCase {
 		assertEquals(testStr1, snippet.getText());
 	}
 
+	public void testContinuesLineFromSameParagraphSpans() {
+		Document doc = Jsoup.parse("<p><span id=\"a\">Hello,</span><span id=\"b\">world</span></p>"
+				+ "<p><span id=\"c\">next paragraph</span></p>");
+		DaisySnippet a = new DaisySnippet(doc, "a");
+		DaisySnippet b = new DaisySnippet(doc, "b");
+		DaisySnippet c = new DaisySnippet(doc, "c");
+
+		assertTrue(b.continuesLineFrom(a));
+		assertFalse(c.continuesLineFrom(b));
+	}
+
+	public void testContinuesLineFromRespectsLineBreak() {
+		Document doc = Jsoup.parse("<p><span id=\"a\">A</span><br/><span id=\"b\">B</span></p>");
+		DaisySnippet a = new DaisySnippet(doc, "a");
+		DaisySnippet b = new DaisySnippet(doc, "b");
+
+		assertFalse(b.continuesLineFrom(a));
+	}
+
+	public void testContinuesLineFromDifferentDocuments() {
+		Document doc1 = Jsoup.parse("<p><span id=\"a\">A</span></p>");
+		Document doc2 = Jsoup.parse("<p><span id=\"a\">A</span></p>");
+		DaisySnippet a = new DaisySnippet(doc1, "a");
+		DaisySnippet b = new DaisySnippet(doc2, "a");
+
+		assertFalse(b.continuesLineFrom(a));
+	}
+
+	public void testDisplayPrefixPreservesIndentAndBlankParagraph() {
+		Document doc = Jsoup.parse("<p>\u3000<span id=\"a\">A、</span><span id=\"b\">B、</span></p>"
+				+ "<p><br/></p>"
+				+ "<p>\u3000<span id=\"c\">C</span></p>");
+		DaisySnippet a = new DaisySnippet(doc, "a");
+		DaisySnippet b = new DaisySnippet(doc, "b");
+		DaisySnippet c = new DaisySnippet(doc, "c");
+
+		assertEquals("\u3000", a.getDisplayPrefix(null));
+		assertEquals("", b.getDisplayPrefix(a));
+		assertEquals("\n\n\u3000", c.getDisplayPrefix(b));
+	}
+
+	public void testDisplayPrefixBetweenParagraphs() {
+		Document doc = Jsoup.parse("<p><span id=\"a\">A</span></p>"
+				+ "<p><span id=\"b\">B</span></p>");
+		DaisySnippet a = new DaisySnippet(doc, "a");
+		DaisySnippet b = new DaisySnippet(doc, "b");
+
+		assertEquals("\n", b.getDisplayPrefix(a));
+	}
+
 	public void testGetEpubType() {
 		String source = "<span id=\"pg1\" epub:type=\"pagebreak\">3</span>";
 		Document doc = Jsoup.parse(source, "");

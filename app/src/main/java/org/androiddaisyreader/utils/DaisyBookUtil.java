@@ -1,6 +1,5 @@
 package org.androiddaisyreader.utils;
 
-import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -486,12 +485,11 @@ public class DaisyBookUtil {
         String titleOfBook = "";
         try {
             if (path.startsWith(Constants.PREFIX_CONTENT_SCHEME)) {
-                // content:// URI はキャッシュ経由でZipFileとして読む
+                // content:// URI はキャッシュしてからZipFileで対象エントリだけを読む
+                // （ZipInputStreamで全エントリを走査すると大きな音声付き書籍で遅い）。
                 java.io.File cachedFile = CacheHelper.copyToCache(context, path);
-                try (InputStream input = new BufferedInputStream(new java.io.FileInputStream(cachedFile))) {
-                    DaisyBookInfo bookInfo = ZippedBookInfo.readFromZipStream(input, Charset.forName("MS932"));
-                    titleOfBook = (bookInfo != null && bookInfo.getTitle() != null) ? bookInfo.getTitle() : "";
-                }
+                DaisyBookInfo bookInfo = ZippedBookInfo.readFromZipFile(cachedFile, Charset.forName("MS932"));
+                titleOfBook = (bookInfo != null && bookInfo.getTitle() != null) ? bookInfo.getTitle() : "";
             } else {
                 if (DaisyBookUtil.findDaisyFormat(path) == Constants.DAISY_202_FORMAT) {
                     daisyBook = DaisyBookUtil.getDaisy202Book(path, context);
@@ -508,10 +506,8 @@ public class DaisyBookUtil {
             try {
                 if (path.startsWith(Constants.PREFIX_CONTENT_SCHEME)) {
                     java.io.File cachedFile = CacheHelper.copyToCache(context, path);
-                    try (InputStream input = new BufferedInputStream(new java.io.FileInputStream(cachedFile))) {
-                        DaisyBookInfo bookInfo = ZippedBookInfo.readFromZipStream(input, Charset.defaultCharset());
-                        titleOfBook = (bookInfo != null && bookInfo.getTitle() != null) ? bookInfo.getTitle() : "";
-                    }
+                    DaisyBookInfo bookInfo = ZippedBookInfo.readFromZipFile(cachedFile, Charset.defaultCharset());
+                    titleOfBook = (bookInfo != null && bookInfo.getTitle() != null) ? bookInfo.getTitle() : "";
                 }
             } catch (IOException ie) {
                 throw new PrivateException(ie, context, path);

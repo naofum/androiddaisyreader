@@ -659,6 +659,8 @@ public class ReaderPresenter {
         String fileName = null;
         StringBuilder content = new StringBuilder();
         String imageSrc = null;
+        Snippet previousSnippet = null;
+        String previousText = "";
 
         for (Part part : parts) {
             // テキスト・画像の抽出
@@ -678,7 +680,24 @@ public class ReaderPresenter {
                         listStringText.add(text);
                     }
                 }
-                content.append(text).append("\n");
+                // 元HTMLで同じ段落内のspanが句読点ごとに分かれている場合、
+                // スニペットごとに改行を入れると不自然な改行になる。
+                // 段落などのブロック境界でのみ改行し、同じブロック内は連結する。
+                // 段落先頭の全角空白や空段落はSnippet側でprefixとして復元する。
+                String prefix = snippet.getDisplayPrefix(previousSnippet);
+                if (prefix == null) {
+                    // 既存のSnippet実装・モックとの互換性のため既定の改行規則に戻す。
+                    prefix = (previousSnippet == null) ? "" : "\n";
+                }
+                content.append(prefix);
+                if (previousSnippet != null && prefix.isEmpty()
+                        && snippet.continuesLineFrom(previousSnippet)
+                        && needsSpaceBetween(previousText, text)) {
+                    content.append(' ');
+                }
+                content.append(text);
+                previousSnippet = snippet;
+                previousText = text;
                 if (snippet instanceof DaisySnippet) {
                     String img = ((DaisySnippet) snippet).getImg();
                     if (img != null && !img.isEmpty()) {
@@ -760,6 +779,24 @@ public class ReaderPresenter {
             player.seekTo(time);
             time = -1;
         }
+    }
+
+    /**
+     * 同じ段落内のインラインspanを連結する際、英語などの単語間に必要な
+     * 半角スペースを補う。日本語の句読点後にはスペースを入れない。
+     */
+    private static boolean needsSpaceBetween(String previous, String next) {
+        if (previous == null || previous.isEmpty() || next == null || next.isEmpty()) {
+            return false;
+        }
+        char p = previous.charAt(previous.length() - 1);
+        char n = next.charAt(0);
+        boolean previousAscii = p > 0x20 && p < 0x7F
+                && p != '(' && p != '[' && p != '{' && p != '\'' && p != '"' && p != '-';
+        boolean nextAsciiWord = (n >= '0' && n <= '9')
+                || (n >= 'A' && n <= 'Z')
+                || (n >= 'a' && n <= 'z');
+        return previousAscii && nextAsciiWord;
     }
 
     // ========================================================================

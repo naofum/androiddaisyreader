@@ -20,4 +20,23 @@ public abstract class Snippet {
      */
     public abstract boolean hasText();
 
+    /**
+     * 直前のスニペットと同じブロック内のインライン要素であり、
+     * 表示上は改行せずに連結すべきかを返す。
+     *
+     * <p>既定では false（別ブロック扱い）とし、HTML上の構造が分かる実装で
+     * 同一段落内のspanなどをtrueにする。</p>
+     */
+    public boolean continuesLineFrom(Snippet previous) {
+        return false;
+    }
+
+    /**
+     * 表示本文へこのスニペットを追加する直前に挿入する文字列を返す。
+     * 既定では先頭以外は改行を入れる（従来の表示規則を維持する）。
+     */
+    public String getDisplayPrefix(Snippet previous) {
+        return previous == null ? "" : "\n";
+    }
+
 }

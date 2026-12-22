@@ -4,6 +4,7 @@ import okhttp3.mockwebserver.MockWebServer;
 import org.androiddaisyreader.chattyconvert.exception.ChattyLibraryException;
 import org.androiddaisyreader.chattyconvert.model.Book;
 import org.androiddaisyreader.chattyconvert.model.BookDetail;
+import org.androiddaisyreader.chattyconvert.model.MyBoxBook;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -234,6 +235,94 @@ class ChattyLibraryClientTest {
         ChattyLibraryClient.MyBoxEntry entry = client.findMyBoxEntry(html, 123);
 
         assertNull(entry);
+    }
+
+    // ========== MY本箱一覧パースのテスト ==========
+
+    @Test
+    void testParseMyBoxBooks_libraryBookAndCreatedBook() {
+        String html = "<html><body>"
+                // 新規作成系（共有書庫IDなし・UUIDあり）
+                + "<div class=\"eachBook\" data-labels=\"[]\">"
+                + "  <div class=\"bookImg\"><img src=\"/chattybox/images/red_pdf.jpg\" id=\"top_image_28022\"></div>"
+                + "  <div class=\"bookTitleAndAuthor\">"
+                + "    <p class=\"bookTitle\" id=\"book_title_28022\">1_PDFsam_ソフトウェアの...</p>"
+                + "    <p class=\"bookAuthor\" id=\"translating_28022\">山田太郎</p>"
+                + "  </div>"
+                + "  <div class=\"bookDate\"><p class=\"bookVersion\">作成:<span>2026/12/13</span></p></div>"
+                + "  <button class=\"app_img\" data-book-id=\"28022\""
+                + "    data-book-title=\"1_PDFsam_ソフトウェアの法則\""
+                + "    data-book-author=\"山田太郎\""
+                + "    data-book-uuid=\"25bb4871-a30f-49d2-80c7-6aa1f4d0eb21\""
+                + "    data-book-cover=\"/chattybox/images/red_pdf.jpg\""
+                + "    data-book-read-url=\"https://chattylib.com/chattybox/books/read/28022\"></button>"
+                + "  <form action=\"https://chattylib.com/chattybox/books/delete/28022\" method=\"POST\">"
+                + "    <input type=\"hidden\" name=\"_token\" value=\"token-28022\">"
+                + "  </form>"
+                // モーダル内にも同じ app_img がある（重複しないこと）
+                + "  <div class=\"modal eachBookModal\" id=\"28022\">"
+                + "    <button class=\"app_img\" data-book-id=\"28022\""
+                + "      data-book-title=\"1_PDFsam_ソフトウェアの法則\""
+                + "      data-book-author=\"山田太郎\""
+                + "      data-book-read-url=\"https://chattylib.com/chattybox/books/read/28022\"></button>"
+                + "  </div>"
+                + "</div>"
+                // 共有書庫由来（表紙URLに共有書庫ID）
+                + "<div class=\"eachBook\" data-labels=\"[]\">"
+                + "  <div class=\"bookImg\"><img src=\"/library/storage/cover/680/cover.jpg\" id=\"top_image_27964\"></div>"
+                + "  <p class=\"bookTitle\" id=\"book_title_27964\">令和8年版情報通信白書</p>"
+                + "  <p class=\"bookAuthor\" id=\"translating_27964\">総務省</p>"
+                + "  <div class=\"bookDate\"><p class=\"bookVersion\">作成:<span>2026/12/10</span></p></div>"
+                + "  <button class=\"app_img\" data-book-id=\"27964\""
+                + "    data-book-title=\"令和8年版情報通信白書\""
+                + "    data-book-author=\"総務省\""
+                + "    data-book-uuid=\"\""
+                + "    data-book-cover=\"/library/storage/cover/680/cover.jpg\""
+                + "    data-book-read-url=\"https://chattylib.com/chattybox/books/read/27964\"></button>"
+                + "  <form action=\"https://chattylib.com/chattybox/books/delete/27964\" method=\"POST\">"
+                + "    <input type=\"hidden\" name=\"_token\" value=\"token-27964\">"
+                + "  </form>"
+                + "</div>"
+                + "</body></html>";
+
+        List<MyBoxBook> books = client.parseMyBoxBooks(html);
+
+        assertEquals(2, books.size());
+
+        MyBoxBook created = books.get(0);
+        assertEquals(28022, created.getMyBoxBookId());
+        assertFalse(created.hasLibraryBookId());
+        assertEquals(0, created.getLibraryBookId());
+        assertEquals("1_PDFsam_ソフトウェアの法則", created.getTitle());
+        assertEquals("山田太郎", created.getAuthor());
+        assertEquals("25bb4871-a30f-49d2-80c7-6aa1f4d0eb21", created.getUuid());
+        assertEquals("https://chattylib.com/chattybox/books/read/28022", created.getReadUrl());
+        assertEquals("token-28022", created.getDeleteToken());
+        assertEquals("2026/12/13", created.getDate());
+
+        MyBoxBook library = books.get(1);
+        assertEquals(27964, library.getMyBoxBookId());
+        assertTrue(library.hasLibraryBookId());
+        assertEquals(680, library.getLibraryBookId());
+        assertEquals("令和8年版情報通信白書", library.getTitle());
+        assertEquals("総務省", library.getAuthor());
+        assertEquals("token-27964", library.getDeleteToken());
+    }
+
+    @Test
+    void testParseMyBoxBooks_skipsDuplicateModalEntries() {
+        String html = "<html><body><div class=\"eachBook\">"
+                + "<button class=\"app_img\" data-book-id=\"100\" data-book-title=\"本1\""
+                + " data-book-read-url=\"https://chattylib.com/chattybox/books/read/100\"></button>"
+                + "<div class=\"modal eachBookModal\">"
+                + "<button class=\"app_img\" data-book-id=\"100\" data-book-title=\"本1\""
+                + " data-book-read-url=\"https://chattylib.com/chattybox/books/read/100\"></button>"
+                + "</div></div></body></html>";
+
+        List<MyBoxBook> books = client.parseMyBoxBooks(html);
+
+        assertEquals(1, books.size());
+        assertEquals(100, books.get(0).getMyBoxBookId());
     }
 
     // ========== smil.js音声パス抽出のテスト ==========
