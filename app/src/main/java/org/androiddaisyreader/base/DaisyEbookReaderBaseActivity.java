@@ -28,6 +28,7 @@ import android.view.View;
 import android.view.View.OnClickListener;
 import android.view.Window;
 import android.view.WindowManager.LayoutParams;
+import android.view.accessibility.AccessibilityManager;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
@@ -343,6 +344,28 @@ public class DaisyEbookReaderBaseActivity extends AppCompatActivity implements O
     }
 
     /**
+     * TalkBack などのタッチ探索（スクリーンリーダー）が有効かどうかを返す。
+     * 有効時はダブルタップがアプリには1回のクリックとして届くため、
+     * 1クリックで選択する通常のAndroid操作に合わせる。
+     */
+    public boolean isTouchExplorationEnabled() {
+        AccessibilityManager manager =
+                (AccessibilityManager) getSystemService(Context.ACCESSIBILITY_SERVICE);
+        return manager != null && manager.isTouchExplorationEnabled();
+    }
+
+    /**
+     * 画面名などUIの独自読み上げを行う。
+     * TalkBack有効時はTalkBack側が読み上げるため、二重読み上げを防ぐために抑止する。
+     */
+    public void speakUiText(final String textToSpeech) {
+        if (isTouchExplorationEnabled()) {
+            return;
+        }
+        speakText(textToSpeech);
+    }
+
+    /**
      * Speak text on handler.
      * ダブルタップ判定の待機後にシングルタップと確定した場合のみ発話する。
      * 前回の待機中メッセージはキャンセルされるため二重発話しない。
@@ -350,6 +373,9 @@ public class DaisyEbookReaderBaseActivity extends AppCompatActivity implements O
      * @param textToSpeech the text to speech
      */
     public void speakTextOnHandler(final String textToSpeech) {
+        if (isTouchExplorationEnabled()) {
+            return;
+        }
         android.util.Log.d("TTS_DEBUG", "speakTextOnHandler queued: \"" + textToSpeech + "\" from " + getClass().getSimpleName());
         mSpeakHandler.removeCallbacksAndMessages(null);
         mSpeakHandler.postDelayed(() -> {
@@ -399,12 +425,40 @@ public class DaisyEbookReaderBaseActivity extends AppCompatActivity implements O
     }
 
     /**
-     * Handle click item is double tap or single tap
+     * Handle click item is double tap or single tap.
+     * TalkBackなどのタッチ探索が有効な場合は、ダブルタップが1回のクリックとして
+     * 渡ってくるため、そのまま選択とみなす。
      * 
      * @param position the position
-     * @return true, if double tap on item
+     * @return true, if tap should activate the item
      */
     public boolean handleClickItem(final int position) {
+        if (isTouchExplorationEnabled()) {
+            mHasDoubleClicked = true;
+            mSpeakHandler.removeCallbacksAndMessages(null);
+            if (mTts != null && mTtsReady) {
+                mTts.stop();
+            }
+            lastPressTime = java.lang.System.currentTimeMillis();
+            lastPositionClick = position;
+            return true;
+        }
+        return detectDoubleTap(position);
+    }
+
+    /**
+     * ジェスチャー操作用のダブルタップ判定。
+     * TalkBack有効時でも「ダブルタップ＝選択」に置き換えない画面（シンプルモードの
+     * ジェスチャーなど）で使用する。
+     */
+    protected boolean handleGestureDoubleTap(final int position) {
+        return detectDoubleTap(position);
+    }
+
+    /**
+     * 従来のシングルタップ／ダブルタップ判定。
+     */
+    private boolean detectDoubleTap(final int position) {
         // Get current time in nano seconds.
         long pressTime = java.lang.System.currentTimeMillis();
 

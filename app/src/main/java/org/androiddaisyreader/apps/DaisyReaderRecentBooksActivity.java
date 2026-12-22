@@ -140,7 +140,7 @@ public class DaisyReaderRecentBooksActivity extends DaisyEbookReaderBaseActivity
         // add listener search text changed
         handleSearchBook();
         deleteCurrentInformation();
-        speakText(getString(R.string.title_activity_daisy_reader_recent_book));
+        speakUiText(getString(R.string.title_activity_daisy_reader_recent_book));
         mListRecentBooks = loadRecentBooks();
         mListRecentBookOriginal = new ArrayList<DaisyBookInfo>(mListRecentBooks);
         mDaisyBookAdapter = new DaisyBookAdapter(DaisyReaderRecentBooksActivity.this,

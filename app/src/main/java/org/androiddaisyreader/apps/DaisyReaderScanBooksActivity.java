@@ -143,7 +143,7 @@ public class DaisyReaderScanBooksActivity extends DaisyEbookReaderBaseActivity {
     protected void onResume() {
         super.onResume();
 
-        speakText(getString(R.string.title_activity_daisy_reader_scan_book));
+        speakUiText(getString(R.string.title_activity_daisy_reader_scan_book));
         handleSearchBook();
         deleteCurrentInformation();
 

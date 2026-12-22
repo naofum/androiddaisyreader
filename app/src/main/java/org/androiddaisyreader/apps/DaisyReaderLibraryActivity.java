@@ -399,7 +399,7 @@ public class DaisyReaderLibraryActivity extends DaisyEbookReaderBaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        speakText(getString(R.string.title_activity_daisy_reader_library));
+        speakUiText(getString(R.string.title_activity_daisy_reader_library));
         createFolderContainXml();
         deleteCurrentInformation();
         updateSapieButtonVisibility();

@@ -191,7 +191,7 @@ public class DaisyReaderDownloadSiteActivity extends DaisyEbookReaderBaseActivit
     @Override
     protected void onResume() {
         super.onResume();
-        speakText(getString(R.string.download_sites));
+        speakUiText(getString(R.string.download_sites));
 
     }
 

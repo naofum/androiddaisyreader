@@ -241,7 +241,8 @@ public class DaisyEbookReaderSimpleModeActivity extends DaisyEbookReaderBaseMode
             String gesture = "GESTURE";
             try {
                 // If user double tap will go to table of contents.
-                boolean isDoubleTap = handleClickItem(0);
+                // TalkBack有効時もジェスチャー本来の意味を保つため、通常のダブルタップ判定を使う。
+                boolean isDoubleTap = handleGestureDoubleTap(0);
                 if (isDoubleTap) {
                     Log.i(gesture, "Action: Double Tap");
                     mIsPlaying = mPlayer.isPlaying();

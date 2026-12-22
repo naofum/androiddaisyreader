@@ -128,7 +128,7 @@ public class DaisyEbookReaderModeChoiceActivity extends DaisyEbookReaderBaseActi
     @Override
     protected void onResume() {
         super.onResume();
-        speakText(getString(R.string.title_activity_daisy_ebook_reader));
+        speakUiText(getString(R.string.title_activity_daisy_ebook_reader));
     }
 
 }
