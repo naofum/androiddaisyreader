@@ -12,13 +12,18 @@ import org.xml.sax.XMLReader;
 import org.xml.sax.helpers.DefaultHandler;
 
 import java.io.BufferedInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.Charset;
+import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
 public class ZippedBookInfo extends DefaultHandler {
@@ -300,6 +305,42 @@ public class ZippedBookInfo extends DefaultHandler {
                 return readFromStreamWithName(new BufferedInputStream(contents), charset, name);
             }
             zipEntry = contents.getNextEntry();
+        }
+        return null;
+    }
+
+    /**
+     * ZIPファイルから ncc.html または .opf だけを直接読んで書誌情報を取得する。
+     *
+     * <p>{@link #readFromZipStream} は目的のエントリまで全エントリを展開・CRC走査するため、
+     * 大きな音声ファイルが先頭にある書籍では非常に遅い。ZipFile のエントリ一覧から
+     * 対象だけを開くことで、全データを走査せずに済む。</p>
+     */
+    public static DaisyBookInfo readFromZipFile(File zipFile, Charset charset) throws IOException {
+        ZipFile zipContents;
+        try {
+            zipContents = new ZipFile(zipFile);
+        } catch (ZipException e) {
+            // 古いZIPでエントリ名がUTF-8でない場合はMS932で再試行する。
+            zipContents = new ZipFile(zipFile, Charset.forName("MS932"));
+        }
+        try {
+            Enumeration<? extends ZipEntry> entries = zipContents.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry zipEntry = entries.nextElement();
+                if (zipEntry.isDirectory()) {
+                    continue;
+                }
+                String name = ZipSecurity.validateEntryName(zipEntry.getName());
+                String lowerName = name.toLowerCase(Locale.ROOT);
+                if (lowerName.endsWith("ncc.html") || lowerName.endsWith(".opf")) {
+                    try (InputStream input = new BufferedInputStream(zipContents.getInputStream(zipEntry))) {
+                        return readFromStreamWithName(input, charset, name);
+                    }
+                }
+            }
+        } finally {
+            zipContents.close();
         }
         return null;
     }

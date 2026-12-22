@@ -5,6 +5,7 @@ import android.os.Build;
 import junit.framework.TestCase;
 
 import java.io.BufferedInputStream;
+import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -106,6 +107,21 @@ public class ZippedInfoTest extends TestCase {
             e.printStackTrace();
             assertTrue(false);
         }
+    }
+
+    public void testReadFromZipFileDaisy202() throws Exception {
+        DaisyBookInfo bookInfo = ZippedBookInfo.readFromZipFile(
+                new File(PATH_EBOOK_202), Charset.forName("MS932"));
+        assertEquals("三匹の子ぶた", bookInfo.getTitle());
+        assertEquals("ジョウジフ・ジェーコブス", bookInfo.getAuthor());
+    }
+
+    public void testReadFromZipFileEpub3() throws Exception {
+        DaisyBookInfo bookInfo = ZippedBookInfo.readFromZipFile(
+                new File(PATH_EBOOK_31), Charset.forName("MS932"));
+        assertEquals("Valentin Haüy - the father of the education for the blind",
+                bookInfo.getTitle());
+        assertEquals("Beatrice Christensen Sköld", bookInfo.getAuthor());
     }
 
     public void testEpub33() {

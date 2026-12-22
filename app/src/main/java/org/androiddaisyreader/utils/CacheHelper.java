@@ -58,23 +58,35 @@ public class CacheHelper {
         // キャッシュ容量管理
         evictIfNeeded(cacheDir);
 
-        // content:// URI からキャッシュへコピー
-        try (InputStream in = context.getContentResolver().openInputStream(contentUri)) {
-            if (in == null) {
-                throw new IOException("Cannot open input stream for: " + contentUri);
-            }
-            try (FileOutputStream out = new FileOutputStream(cacheFile)) {
-                byte[] buffer = new byte[BUFFER_SIZE];
-                int bytesRead;
-                while ((bytesRead = in.read(buffer)) != -1) {
-                    out.write(buffer, 0, bytesRead);
+        // 一時ファイルへコピーしてから rename する。途中で画面が破棄されたり
+        // 別スレッドが同じURIをコピーしたりしても、不完全なファイルを
+        // キャッシュとして返さないようにする。
+        File tempFile = null;
+        try {
+            tempFile = File.createTempFile(cacheFileName + ".", ".tmp", cacheDir);
+            try (InputStream in = context.getContentResolver().openInputStream(contentUri)) {
+                if (in == null) {
+                    throw new IOException("Cannot open input stream for: " + contentUri);
                 }
-                out.flush();
+                try (FileOutputStream out = new FileOutputStream(tempFile)) {
+                    byte[] buffer = new byte[BUFFER_SIZE];
+                    int bytesRead;
+                    while ((bytesRead = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, bytesRead);
+                    }
+                    out.flush();
+                }
+            }
+            if (!tempFile.renameTo(cacheFile)) {
+                // 別スレッドが同じキャッシュを完成させた場合はそれを使う。
+                if (!(cacheFile.exists() && cacheFile.length() > 0)) {
+                    throw new IOException("Failed to move cache file: " + cacheFile.getAbsolutePath());
+                }
+                tempFile.delete();
             }
         } catch (IOException e) {
-            // コピー失敗時は不完全ファイルを削除
-            if (cacheFile.exists()) {
-                cacheFile.delete();
+            if (tempFile != null) {
+                tempFile.delete();
             }
             throw e;
         }

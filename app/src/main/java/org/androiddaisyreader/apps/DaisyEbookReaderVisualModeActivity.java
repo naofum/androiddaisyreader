@@ -83,6 +83,7 @@ public class DaisyEbookReaderVisualModeActivity extends DaisyEbookReaderBaseMode
     private ImageButton mImgButton;
     private ScrollView mScrollView;
     private Spannable mWordtoSpan;
+    private BackgroundColorSpan mHighlightSpan;
     private List<String> mListStringText;
     private List<Integer> mListTimeBegin;
     private List<Integer> mListTimeEnd;
@@ -638,8 +639,8 @@ public class DaisyEbookReaderVisualModeActivity extends DaisyEbookReaderBaseMode
         try {
             mFullTextOfBook = mContents.getText().toString();
             int sizeOfStringText = mListStringText.size();
+            int currentPosition = mPlayer.getCurrentPosition();
             for (int i = mPositionSentence; i < sizeOfStringText; i++) {
-                int currentPosition = mPlayer.getCurrentPosition();
                 if (mListTimeBegin.isEmpty() && mListTimeEnd.isEmpty()) {
                     highlight(i);
                     break;
@@ -666,58 +667,63 @@ public class DaisyEbookReaderVisualModeActivity extends DaisyEbookReaderBaseMode
     private int mLastHighlightedLine = -1;
 
     private void highlight(final int line) {
-        try {
-            mWordtoSpan = (Spannable) mContents.getText();
-            mFullTextOfBook = mContents.getText().toString();
-            if (line >= mListStringText.size()) {
-                return;
-            }
-            // 前に戻る場合は検索開始位置をリセット
-            if (line <= mLastHighlightedLine) {
-                mStartOfSentence = 0;
-            }
-            mLastHighlightedLine = line;
-            mStartOfSentence = mFullTextOfBook.indexOf(mListStringText.get(line), mStartOfSentence);
-            if (mStartOfSentence < 0) {
-                // テキストが見つからない場合、先頭から再検索
-                mStartOfSentence = mFullTextOfBook.indexOf(mListStringText.get(line));
-            }
-            if (mStartOfSentence < 0) {
-                // それでも見つからない場合はハイライトをスキップ
-                return;
-            }
-            mNumberOfChar = mStartOfSentence + mListStringText.get(line).length();
-            // set color is transparent for all text before.
-            runOnUiThread(new Runnable() {
-                public void run() {
-                    if (line > 0) {
-                        mWordtoSpan.setSpan(new BackgroundColorSpan(Color.TRANSPARENT), 0,
-                                mStartOfSentence, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    }
-                    // set color is transparent for all text after.
-                    mWordtoSpan.setSpan(new BackgroundColorSpan(Color.TRANSPARENT), mNumberOfChar,
-                            mContents.getText().length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    mWordtoSpan.setSpan(new BackgroundColorSpan(mHighlightColor), mStartOfSentence,
-                            mNumberOfChar, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        runOnUiThread(() -> {
+            try {
+                if (mContents == null) {
+                    return;
+                }
+                CharSequence text = mContents.getText();
+                if (!(text instanceof Spannable)) {
+                    return;
+                }
+                mWordtoSpan = (Spannable) text;
+                mFullTextOfBook = text.toString();
+                if (mListStringText == null || line >= mListStringText.size()) {
+                    return;
+                }
+                // 前に戻る場合は検索開始位置をリセット
+                if (line <= mLastHighlightedLine) {
+                    mStartOfSentence = 0;
+                }
+                mLastHighlightedLine = line;
+                mStartOfSentence = mFullTextOfBook.indexOf(mListStringText.get(line), mStartOfSentence);
+                if (mStartOfSentence < 0) {
+                    // テキストが見つからない場合、先頭から再検索
+                    mStartOfSentence = mFullTextOfBook.indexOf(mListStringText.get(line));
+                }
+                if (mStartOfSentence < 0) {
+                    // それでも見つからない場合はハイライトをスキップ
+                    return;
+                }
+                mNumberOfChar = Math.min(mStartOfSentence + mListStringText.get(line).length(),
+                        mFullTextOfBook.length());
 
-                    mContents.setText(mWordtoSpan);
+                // 前回のハイライトspanだけを外し、現在の文に1つだけ付け直す。
+                // 以前は透明spanを毎回追加し、さらにsetTextで全文を再レイアウトしていたため、
+                // 長い本文では1文ごとに数百msの描画が発生していた。
+                if (mHighlightSpan != null) {
+                    mWordtoSpan.removeSpan(mHighlightSpan);
+                }
+                mHighlightSpan = new BackgroundColorSpan(mHighlightColor);
+                mWordtoSpan.setSpan(mHighlightSpan, mStartOfSentence,
+                        mNumberOfChar, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                mContents.invalidate();
 
-                    // ハイライト位置が画面外ならスクロール
-                    Layout layout = mContents.getLayout();
-                    if (layout != null && mScrollView != null) {
-                        int lineNumber = layout.getLineForOffset(mStartOfSentence);
-                        int scrollY = layout.getLineTop(lineNumber) - mScrollView.getHeight() / 2;
-                        if (scrollY > 0) {
-                            mScrollView.smoothScrollTo(0, scrollY);
-                        }
+                // ハイライト位置が画面外ならスクロール
+                Layout layout = mContents.getLayout();
+                if (layout != null && mScrollView != null) {
+                    int lineNumber = layout.getLineForOffset(mStartOfSentence);
+                    int scrollY = layout.getLineTop(lineNumber) - mScrollView.getHeight() / 2;
+                    if (scrollY > 0) {
+                        mScrollView.smoothScrollTo(0, scrollY);
                     }
                 }
-            });
-            mPositionSentence = line;
-        } catch (Exception e) {
-            PrivateException ex = new PrivateException(e, DaisyEbookReaderVisualModeActivity.this);
-            ex.writeLogException();
-        }
+                mPositionSentence = line;
+            } catch (Exception e) {
+                PrivateException ex = new PrivateException(e, DaisyEbookReaderVisualModeActivity.this);
+                ex.writeLogException();
+            }
+        });
     }
 
     /**
@@ -1436,12 +1442,14 @@ public class DaisyEbookReaderVisualModeActivity extends DaisyEbookReaderBaseMode
 
     @Override
     public void highlightSentence(int sentenceIndex) {
-        runOnUiThread(() -> highlight(sentenceIndex));
+        highlight(sentenceIndex);
     }
 
     @Override
     public void displayContent(String content) {
         if (mContents != null) {
+            mHighlightSpan = null;
+            mWordtoSpan = null;
             mContents.setText(content, TextView.BufferType.SPANNABLE);
         }
     }
