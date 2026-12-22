@@ -483,11 +483,20 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
     private void downloadFromChattyLib() {
         if (mDaisyBook == null) return;
         String bookPath = mDaisyBook.getPath();
-        if (bookPath == null || !bookPath.startsWith("chattylib://")) return;
+        if (bookPath == null) return;
+
+        final boolean isMyBoxBook =
+                bookPath.startsWith(Constants.CHATTYLIB_MYBOX_PREFIX);
+        final boolean isLibraryBook =
+                bookPath.startsWith(Constants.CHATTYLIB_LIBRARY_PREFIX);
+        if (!isMyBoxBook && !isLibraryBook) return;
 
         int bookId;
         try {
-            bookId = Integer.parseInt(bookPath.replace("chattylib://", ""));
+            String idPart = isMyBoxBook
+                    ? bookPath.substring(Constants.CHATTYLIB_MYBOX_PREFIX.length())
+                    : bookPath.substring(Constants.CHATTYLIB_LIBRARY_PREFIX.length());
+            bookId = Integer.parseInt(idPart);
         } catch (NumberFormatException e) {
             return;
         }
@@ -505,7 +514,10 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
                     // 一時ディレクトリでダウンロード＋EPUB変換
                     java.io.File tempDir = new java.io.File(getCacheDir(), "chattylib");
                     if (!tempDir.exists()) tempDir.mkdirs();
-                    java.io.File epubFile = client.download(bookId, tempDir);
+                    // MY本箱の本は直接ダウンロードし、MY本箱を変更しない
+                    java.io.File epubFile = isMyBoxBook
+                            ? client.downloadFromMyBox(bookId, tempDir)
+                            : client.download(bookId, tempDir);
 
                     // Downloads フォルダーに保存 + MediaStore 登録
                     String fileName = mDaisyBook.getTitle().replaceAll("[\\\\/:*?\"<>|]", "_") + ".epub";

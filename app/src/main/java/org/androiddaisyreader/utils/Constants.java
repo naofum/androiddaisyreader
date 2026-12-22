@@ -190,6 +190,10 @@ public class Constants {
     // ChattyLib
     public static final String CHATTYLIB_SITE_NAME = "ChattyLib";
     public static final String CHATTYLIB_SITE_URL = "chattylib://library";
+    /** 共有DAISY書庫の図書（chattylib://{libraryBookId}）のプレフィックス。 */
+    public static final String CHATTYLIB_LIBRARY_PREFIX = "chattylib://";
+    /** MY本箱の図書（chattybox://{myBoxBookId}）のプレフィックス。 */
+    public static final String CHATTYLIB_MYBOX_PREFIX = "chattybox://";
 
     // 青空文庫
     public static final String TYPE_AOZORA_BOOK = "6";
