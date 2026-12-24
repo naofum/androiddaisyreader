@@ -2,7 +2,9 @@ package org.androiddaisyreader.apps;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -11,11 +13,13 @@ import org.androiddaisyreader.base.DaisyEbookReaderBaseActivity;
 import org.androiddaisyreader.model.DaisyBookInfo;
 import org.androiddaisyreader.player.IntentController;
 import org.androiddaisyreader.sapieconvert.SapieLibraryClient;
+import org.androiddaisyreader.sapieconvert.exception.SapieLibraryException;
 import org.androiddaisyreader.sapieconvert.model.Book;
 import org.androiddaisyreader.sapieconvert.model.SearchResult;
 import org.androiddaisyreader.sqlite.SQLiteDaisyBookHelper;
 import org.androiddaisyreader.utils.Constants;
 import org.androiddaisyreader.utils.DaisyBookUtil;
+import org.androiddaisyreader.utils.LogFile;
 import org.androiddaisyreader.utils.SapiePreferences;
 
 import android.annotation.SuppressLint;
@@ -431,6 +435,7 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
         if (bookPath == null || !bookPath.startsWith("sapie://")) return;
 
         final String bookId = bookPath.replace("sapie://", "");
+        final String bookTitle = mDaisyBook.getTitle();
         final java.util.Map<String, String> downloadForm = downloadForms.get(bookId);
         if (downloadForm == null || downloadForm.isEmpty()) {
             Log.e(TAG, "No download form for bookId=" + bookId + " (再検索が必要)");
@@ -439,11 +444,21 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
             return;
         }
         // 取り違え切り分け用: どの本を、どのフォームで落とすのかを記録する。
-        Log.i(TAG, "download: bookId=" + bookId + ", title=" + mDaisyBook.getTitle()
+        Log.i(TAG, "download: bookId=" + bookId + ", title=" + bookTitle
                 + ", formS00224=" + downloadForm.get("S00224")
                 + ", formS00215=" + downloadForm.get("S00215")
-                + ", formRTNTME=" + downloadForm.get("RTNTME")
+                + ", formS00101=" + downloadForm.get("S00101")
                 + ", bookIdMatch=" + bookId.equals(downloadForm.get("S00224")));
+        Map<String, String> startExtras = new LinkedHashMap<>();
+        startExtras.put("bookId", bookId);
+        startExtras.put("title", bookTitle);
+        startExtras.put("formS00101", String.valueOf(downloadForm.get("S00101")));
+        startExtras.put("formS00202", String.valueOf(downloadForm.get("S00202")));
+        startExtras.put("formS00215", String.valueOf(downloadForm.get("S00215")));
+        startExtras.put("formS00222", String.valueOf(downloadForm.get("S00222")));
+        startExtras.put("formS00224", String.valueOf(downloadForm.get("S00224")));
+        startExtras.put("bookIdMatch", String.valueOf(bookId.equals(downloadForm.get("S00224"))));
+        LogFile.logContext(TAG, "Sapie download request", startExtras);
 
         Toast.makeText(this, getString(R.string.message_downloading_file), Toast.LENGTH_SHORT).show();
         speakText(getString(R.string.message_downloading_file));
@@ -458,14 +473,15 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
                 SapieLibraryClient client = getSharedClient();
                 File downloadedFile = client.download(downloadForm, tempDir);
 
-                String safeTitle = mDaisyBook.getTitle().replaceAll("[\\\\/:*?\"<>|]", "_");
+                String safeTitle = bookTitle.replaceAll("[\\\\/:*?\"<>|]", "_");
                 String fileName = safeTitle + fileExtensionOf(downloadedFile);
                 String mimeType = fileName.endsWith(".zip") ? "application/zip" : "application/octet-stream";
+                long downloadedSize = downloadedFile.length();
                 Uri savedUri = saveToDownloadsAndMediaStore(downloadedFile, fileName, mimeType);
                 String savedPath = (savedUri != null) ? savedUri.toString() : downloadedFile.getAbsolutePath();
 
                 DaisyBookInfo updatedInfo = new DaisyBookInfo(
-                        mDaisyBook.getId(), mDaisyBook.getTitle(),
+                        mDaisyBook.getId(), bookTitle,
                         savedPath,
                         mDaisyBook.getAuthor(), mDaisyBook.getPublisher(),
                         mDaisyBook.getDate(), mDaisyBook.getSort());
@@ -474,6 +490,14 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
                         Constants.NUMBER_OF_RECENTBOOK_DEFAULT, mSql);
 
                 downloadedFile.delete();
+
+                Map<String, String> savedExtras = new LinkedHashMap<>();
+                savedExtras.put("bookId", bookId);
+                savedExtras.put("fileName", fileName);
+                savedExtras.put("size", String.valueOf(downloadedSize));
+                savedExtras.put("mimeType", mimeType);
+                savedExtras.put("savedToMediaStore", String.valueOf(savedUri != null));
+                LogFile.logContext(TAG, "Sapie download saved", savedExtras);
 
                 showDownloadCompleteNotification(fileName, savedUri);
 
@@ -486,10 +510,19 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
                 });
             } catch (Exception e) {
                 Log.e(TAG, "Download failed", e);
-                org.androiddaisyreader.utils.LogFile.e(TAG, "Sapie download failed: bookId=" + bookId, e);
+                Map<String, String> failureExtras = new LinkedHashMap<>();
+                failureExtras.put("bookId", bookId);
+                failureExtras.put("title", bookTitle);
+                if (e instanceof SapieLibraryException) {
+                    failureExtras.putAll(((SapieLibraryException) e).getDiagnostics());
+                } else {
+                    failureExtras.put("error", e.getClass().getSimpleName());
+                }
+                LogFile.logContext(TAG, "Sapie download failed", failureExtras);
+                LogFile.e(TAG, "Sapie download failed: bookId=" + bookId, e);
                 runOnUiThread(() -> {
                     speakText(getString(R.string.error_cannot_dowload));
-                    showErrorWithLogSend(R.string.error_cannot_dowload);
+                    showErrorWithLogSend(getString(R.string.error_cannot_dowload), e, failureExtras);
                 });
             }
         });

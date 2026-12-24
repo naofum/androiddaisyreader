@@ -41,6 +41,8 @@ public final class LogFile {
     private static final String TAG = "LogFile";
     private static final long MAX_SIZE = 1024 * 1024;
     private static final String SNAPSHOT_NAME = "error_snapshot.log";
+    /** 現在のスナップショットに加えて残す過去スナップショット数。 */
+    private static final int SNAPSHOT_ROTATE_COUNT = 3;
 
     /** リングバッファに保持する最大エントリ数。 */
     private static final int RING_BUFFER_SIZE = 200;
@@ -136,6 +138,7 @@ public final class LogFile {
             return;
         }
         try {
+            rotateSnapshots();
             StringBuilder sb = new StringBuilder(4096);
             sb.append("=== Error Snapshot ===\n");
             sb.append("Time: ").append(TIME_FORMAT.format(new Date())).append('\n');
@@ -167,6 +170,39 @@ public final class LogFile {
             }
         } catch (IOException e) {
             // スナップショット書き込み失敗は無視
+        }
+    }
+
+    /**
+     * 既存スナップショットを error_snapshot.log.1 ～ .3 へ退避し、
+     * 直近数件をアプリ内に残す。
+     */
+    private static void rotateSnapshots() {
+        if (snapshotFile == null || snapshotFile.getParentFile() == null) {
+            return;
+        }
+        File dir = snapshotFile.getParentFile();
+        int last = SNAPSHOT_ROTATE_COUNT;
+        File oldest = new File(dir, SNAPSHOT_NAME + "." + last);
+        if (oldest.exists()) {
+            oldest.delete();
+        }
+        for (int i = last - 1; i >= 1; i--) {
+            File from = new File(dir, SNAPSHOT_NAME + "." + i);
+            if (from.exists()) {
+                File to = new File(dir, SNAPSHOT_NAME + "." + (i + 1));
+                if (to.exists()) {
+                    to.delete();
+                }
+                from.renameTo(to);
+            }
+        }
+        if (snapshotFile.exists()) {
+            File first = new File(dir, SNAPSHOT_NAME + ".1");
+            if (first.exists()) {
+                first.delete();
+            }
+            snapshotFile.renameTo(first);
         }
     }
 

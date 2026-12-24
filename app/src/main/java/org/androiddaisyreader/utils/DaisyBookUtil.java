@@ -6,8 +6,10 @@ import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -177,30 +179,21 @@ public class DaisyBookUtil {
      * @return the opf file name in zip folder
      */
     public static String getOpfFileNameInZipFolder(String path, Context... context) {
-        String result = "";
-        ZipEntry entry;
-        ZipFile zipContents = null;
+        String zippedName = zipLogName(path);
         try {
+            File zipFile;
             if (path.startsWith(Constants.PREFIX_CONTENT_SCHEME)) {
                 // content:// URI はキャッシュ経由でZipFileとして開く
-                java.io.File cachedFile = CacheHelper.copyToCache(context[0], path);
-                zipContents = new ZipFile(cachedFile, Charset.forName("ISO-8859-1"));
+                zipFile = CacheHelper.copyToCache(context[0], path);
             } else {
-                zipContents = new ZipFile(path, Charset.forName("ISO-8859-1"));
+                zipFile = new File(path);
             }
-            Enumeration<? extends ZipEntry> e = zipContents.entries();
-            while (e.hasMoreElements()) {
-                entry = (ZipEntry) e.nextElement();
-                if (entry.getName().endsWith(".opf")) {
-                    result = entry.getName();
-                    break;
-                }
-            }
-            zipContents.close();
+            return lookupOpfInZip(zipFile, Charset.forName("ISO-8859-1"),
+                    "ISO-8859-1", zippedName);
         } catch (IOException e) {
-            Log.d("IOException", e.getMessage());
+            logZipOpfFailure(zippedName, "ISO-8859-1", e);
+            return "";
         }
-        return result;
     }
 
     /**
@@ -210,34 +203,89 @@ public class DaisyBookUtil {
      * @return the opf file name in zip folder
      */
     public static String getOpfFileNameInZipFolder(String path, Charset charset, Context... context) {
-        String result = "";
-        ZipEntry entry;
-        ZipFile zipContents = null;
+        String zippedName = zipLogName(path);
         try {
             if (path.startsWith(Constants.PREFIX_CONTENT_SCHEME)) {
                 // content:// URI はキャッシュ経由でZipFileとして開く
-                java.io.File cachedFile = CacheHelper.copyToCache(context[0], path);
-                if (charset != null) {
-                    zipContents = new ZipFile(cachedFile, charset);
-                } else {
-                    zipContents = new ZipFile(cachedFile);
-                }
+                File cachedFile = CacheHelper.copyToCache(context[0], path);
+                String charsetName = charset != null ? charset.name() : "UTF-8";
+                return lookupOpfInZip(cachedFile, charset, charsetName, zippedName);
             } else {
-                zipContents = new ZipFile(path, Charset.forName("ISO-8859-1"));
+                Charset effective = Charset.forName("ISO-8859-1");
+                return lookupOpfInZip(new File(path), effective, effective.name(), zippedName);
             }
+        } catch (IOException e) {
+            String charsetName = charset != null ? charset.name() : "UTF-8";
+            logZipOpfFailure(zippedName, charsetName, e);
+            return "";
+        }
+    }
+
+    private static String lookupOpfInZip(File zipFile, Charset charset, String charsetName,
+                                         String zippedName) {
+        String result = "";
+        int entries = -1;
+        long startedAt = System.currentTimeMillis();
+        try (ZipFile zipContents = charset != null
+                ? new ZipFile(zipFile, charset) : new ZipFile(zipFile)) {
+            entries = zipContents.size();
             Enumeration<? extends ZipEntry> e = zipContents.entries();
             while (e.hasMoreElements()) {
-                entry = (ZipEntry) e.nextElement();
+                ZipEntry entry = e.nextElement();
                 if (entry.getName().endsWith(".opf")) {
-                    result = entry.getName();
+                    // フォルダー名はZIPの文字コード設定によって文字化けするため、
+                    // ベース名だけを返す。ZippedBookContext.getResource は
+                    // パス末尾一致でエントリを検索するので文字コードに依存しない。
+                    result = entryBaseName(entry.getName());
                     break;
                 }
             }
-            zipContents.close();
         } catch (IOException e) {
-            Log.d("IOException", e.getMessage());
+            logZipOpfFailure(zippedName, charsetName, e);
+            return "";
         }
+
+        Map<String, String> extras = new LinkedHashMap<>();
+        extras.put("zip", zippedName);
+        extras.put("charset", charsetName);
+        extras.put("entries", String.valueOf(entries));
+        extras.put("opf", result.isEmpty() ? "not_found" : result);
+        extras.put("elapsedMs", String.valueOf(System.currentTimeMillis() - startedAt));
+        LogFile.logContext(TAG, "zip opf search", extras);
         return result;
+    }
+
+    private static void logZipOpfFailure(String zippedName, String charsetName, IOException e) {
+        Log.d("IOException", e.getMessage());
+        Map<String, String> extras = new LinkedHashMap<>();
+        extras.put("zip", zippedName);
+        extras.put("charset", charsetName);
+        extras.put("error", e.getClass().getSimpleName());
+        LogFile.logContext(TAG, "zip opf search failed", extras);
+    }
+
+    private static String zipLogName(String path) {
+        if (path == null) {
+            return "";
+        }
+        String name = path;
+        int query = name.indexOf('?');
+        if (query >= 0) {
+            name = name.substring(0, query);
+        }
+        int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        return name.length() > 100 ? name.substring(0, 100) + "..." : name;
+    }
+
+    private static String entryBaseName(String entryName) {
+        if (entryName == null) {
+            return "";
+        }
+        int slash = Math.max(entryName.lastIndexOf('/'), entryName.lastIndexOf('\\'));
+        return slash >= 0 ? entryName.substring(slash + 1) : entryName;
     }
 
     /**

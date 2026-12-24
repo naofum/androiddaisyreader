@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.Closeable;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -30,8 +31,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * サピエ図書館（https://library.sapie.or.jp）にアクセスするためのファサードクラス。
@@ -84,7 +89,22 @@ public class SapieLibraryClient implements Closeable {
 
             @Override
             public void saveFromResponse(HttpUrl url, List<Cookie> cookies) {
-                cookieStore.addAll(cookies);
+                synchronized (cookieStore) {
+                    long now = System.currentTimeMillis();
+                    for (Cookie c : cookies) {
+                        boolean replaced = cookieStore.removeIf(existing ->
+                                existing.name().equals(c.name())
+                                        && existing.domain().equals(c.domain())
+                                        && existing.path().equals(c.path()));
+                        boolean expired = c.expiresAt() < now;
+                        if (!expired) {
+                            cookieStore.add(c);
+                        }
+                        logger.debug("Cookie受信: host={}, name={}, domain={}, path={}, hostOnly={}, secure={}, expired={}, replaced={}",
+                                url.host(), maskCookieName(c.name()), c.domain(), c.path(),
+                                c.hostOnly(), c.secure(), expired, replaced);
+                    }
+                }
             }
 
             @Override
@@ -93,12 +113,21 @@ public class SapieLibraryClient implements Closeable {
                 synchronized (cookieStore) {
                     cookieStore.removeIf(c -> c.expiresAt() < System.currentTimeMillis());
                     for (Cookie c : cookieStore) {
-                        // www / library のサブドメイン間でセッションCookieを共有する
-                        if (url.host().endsWith("sapie.or.jp")
-                                && c.domain().endsWith("sapie.or.jp")) {
+                        if (c.matches(url)) {
                             result.add(c);
                         }
                     }
+                }
+                if (!result.isEmpty()) {
+                    StringBuilder names = new StringBuilder();
+                    for (Cookie c : result) {
+                        if (names.length() > 0) {
+                            names.append(',');
+                        }
+                        names.append(maskCookieName(c.name()));
+                    }
+                    logger.debug("Cookie送信: host={}, count={}, names=[{}]",
+                            url.host(), result.size(), names);
                 }
                 return result;
             }
@@ -125,13 +154,27 @@ public class SapieLibraryClient implements Closeable {
 
     /**
      * サピエにログインする。
-     * {@code POST https://www.sapie.or.jp/login} に uid / password を送信する。
+     * {@code POST https://member.sapie.or.jp/login} に uid / password を送信する。
      * ログイン失敗時は SapieLibraryException をスローする。
      *
      * @throws SapieLibraryException ログイン失敗時
      */
     public synchronized void login() throws SapieLibraryException {
-        logger.info("サピエ図書館へのログインを開始します: loginId={}", org.androiddaisyreader.util.LogMask.mask(loginId));
+        login(LOGIN_URL, newTraceId());
+    }
+
+    /**
+     * ログインフォームの action URL に ID / パスワードを送信してログインする。
+     * ダウンロード中に OpenID の中間ページから遷移してきた場合は
+     * {@code /login/endpoint} が action になるため、その URL をそのまま使う。
+     *
+     * @return ログイン後に最終的に表示されたページの Document
+     */
+    private synchronized Document login(String loginActionUrl, String traceId)
+            throws SapieLibraryException {
+        String safeLoginUrl = safeUrl(loginActionUrl);
+        logger.info("サピエ図書館へのログインを開始します: traceId={}, loginId={}, action={}",
+                traceId, org.androiddaisyreader.util.LogMask.mask(loginId), safeLoginUrl);
 
         FormBody formBody = new FormBody.Builder()
                 .add("uid", loginId)
@@ -141,29 +184,47 @@ public class SapieLibraryClient implements Closeable {
                 .build();
 
         Request request = new Request.Builder()
-                .url(LOGIN_URL)
+                .url(loginActionUrl)
                 .post(formBody)
                 .build();
 
+        Document doc;
         try (Response response = httpClient.newCall(request).execute()) {
+            logger.debug("ログイン応答: traceId={}, HTTP {}, chain={}",
+                    traceId, response.code(), describeResponseChain(response));
             if (!response.isSuccessful()) {
-                throw new SapieLibraryException("ログインに失敗しました: HTTP " + response.code());
+                throw new SapieLibraryException("ログインに失敗しました: HTTP " + response.code())
+                        .withDiagnostic("stage", "login")
+                        .withDiagnostic("traceId", traceId)
+                        .withDiagnostic("url", safeLoginUrl)
+                        .withDiagnostic("httpStatus", String.valueOf(response.code()));
             }
             ResponseBody body = response.body();
             String html = body != null ? body.string() : "";
 
             // ログイン失敗時はログインフォーム（uid入力欄）が再表示される
-            Document doc = Jsoup.parse(html);
+            doc = Jsoup.parse(html);
+            logger.debug("ログインページ: traceId={}, page={}, forms={}",
+                    traceId, describePage(doc), describeForms(doc));
             Element uidInput = doc.selectFirst("input[name=uid], input#uid");
             if (uidInput != null) {
-                throw new SapieLibraryException("ログインに失敗しました: IDまたはパスワードが正しくありません");
+                throw new SapieLibraryException("ログインに失敗しました: IDまたはパスワードが正しくありません")
+                        .withDiagnostic("stage", "login")
+                        .withDiagnostic("traceId", traceId)
+                        .withDiagnostic("url", safeLoginUrl)
+                        .withDiagnostic("pageKind", describePage(doc));
             }
         } catch (IOException e) {
-            throw new SapieLibraryException("ログイン中にネットワークエラーが発生しました", e);
+            throw new SapieLibraryException("ログイン中にネットワークエラーが発生しました", e)
+                    .withDiagnostic("stage", "login")
+                    .withDiagnostic("traceId", traceId)
+                    .withDiagnostic("url", safeLoginUrl)
+                    .withDiagnostic("error", e.getClass().getSimpleName());
         }
 
         loggedIn = true;
-        logger.info("ログイン成功");
+        logger.info("ログイン成功: traceId={}, 遷移先={}", traceId, safeText(doc.title(), 80));
+        return doc;
     }
 
     private synchronized void ensureLoggedIn() throws SapieLibraryException {
@@ -280,6 +341,9 @@ public class SapieLibraryClient implements Closeable {
 
         // 図書一覧
         List<Book> books = new ArrayList<>();
+        // 新形式の検索結果は行内に form を持たず、ページ共通の FDOWN フォームと
+        // onclick="setJ31(no,cd,bibty)" の引数からダウンロード項目を組み立てる。
+        Map<String, String> baseDownloadForm = extractBaseDownloadForm(doc);
         Element table = doc.selectFirst("table.FULL");
         if (table != null) {
             for (Element row : table.select("tbody tr")) {
@@ -294,9 +358,9 @@ public class SapieLibraryClient implements Closeable {
                 }
 
                 // 各行のダウンロードボタンのフォーム(hidden input 一式)を抽出する。
-                // 会員セッションでは download.aspx、ゲストでは CN1MN1 を指すため、
-                // フォームの action も含めてそのまま保持し、ダウンロード時に辿る。
-                Map<String, String> downloadForm = extractDownloadForm(row);
+                // 旧形式の行内フォームに加え、新形式の setJ31(...) にも対応する。
+                // フォームの action も含めて保持し、ダウンロード時にそのまま送信する。
+                Map<String, String> downloadForm = extractDownloadForm(row, baseDownloadForm);
 
                 // 図書IDはダウンロードフォームの S00224（サーバがダウンロードに使うID）を
                 // 正規IDとする。フォームが無い、または S00224 が無い場合は詳細リンク
@@ -365,18 +429,57 @@ public class SapieLibraryClient implements Closeable {
      * @param row テーブルの1行(tr)要素
      * @return input name -> value のマップ（順序保持）。フォームが無ければ空。
      */
-    private Map<String, String> extractDownloadForm(Element row) {
-        Map<String, String> params = new LinkedHashMap<>();
-        // 「ダウン」submit を含むフォームを探す（行には他のフォームが無い前提だが堅牢に）
+    /** 新形式のダウンロードボタン onclick="setJ31(bookId,cd,bibty)"。 */
+    private static final Pattern SET_J31_PATTERN = Pattern.compile(
+            "setJ31\\s*\\(\\s*([^,)]+?)\\s*,\\s*([^,)]+?)\\s*,\\s*([^,)]+?)\\s*\\)");
+
+    private Map<String, String> extractDownloadForm(Element row,
+                                                    Map<String, String> baseDownloadForm) {
+        // 旧形式: 行内に「ダウン」submit を含むフォームがある場合。
         // 送信ボタンは input[type=submit] だけでなく button[type=submit] の場合もある
         // （例:「国会からダウン」ボタン）。
-        Element form = null;
         for (Element f : row.select("form")) {
             if (findSubmitElement(f) != null) {
-                form = f;
-                break;
+                return extractFormParams(f);
             }
         }
+
+        // 新形式: 行内ボタンの onclick="setJ31(no,cd,bibty)" とページ共通 FDOWN を合成する。
+        // サイト側JSの setJ31 と同じく S00202/S00222/S00224/S00215 を設定する。
+        for (Element element : row.select("[onclick]")) {
+            Matcher matcher = SET_J31_PATTERN.matcher(element.attr("onclick"));
+            if (!matcher.find()) {
+                continue;
+            }
+            Map<String, String> params = new LinkedHashMap<>(baseDownloadForm);
+            if (!params.containsKey(FORM_ACTION_KEY)) {
+                params.put(FORM_ACTION_KEY, CN1MN1_URL);
+            }
+            String no = unquoteJsArgument(matcher.group(1));
+            String cd = unquoteJsArgument(matcher.group(2));
+            String bibty = unquoteJsArgument(matcher.group(3));
+            params.put("S00202", cd);
+            params.put("S00222", no);
+            params.put("S00224", no);
+            params.put("S00215", bibty);
+            return params;
+        }
+        return new LinkedHashMap<>();
+    }
+
+    /**
+     * ページ共通のダウンロードフォーム（name=FDOWN）から action と hidden input を取得する。
+     */
+    private Map<String, String> extractBaseDownloadForm(Document doc) {
+        Element base = doc.selectFirst("form[name=FDOWN]");
+        if (base == null) {
+            return new LinkedHashMap<>();
+        }
+        return extractFormParams(base);
+    }
+
+    private Map<String, String> extractFormParams(Element form) {
+        Map<String, String> params = new LinkedHashMap<>();
         if (form == null) {
             return params;
         }
@@ -400,6 +503,18 @@ public class SapieLibraryClient implements Closeable {
             params.put(name, input.attr("value"));
         }
         return params;
+    }
+
+    private String unquoteJsArgument(String value) {
+        String result = value == null ? "" : value.trim();
+        if (result.length() >= 2) {
+            char first = result.charAt(0);
+            char last = result.charAt(result.length() - 1);
+            if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+                result = result.substring(1, result.length() - 1);
+            }
+        }
+        return result;
     }
 
     /**
@@ -451,12 +566,10 @@ public class SapieLibraryClient implements Closeable {
      * 検索結果の図書のダウンロードフォーム(download.aspx 用)をPOSTして
      * ファイルをダウンロード・保存する。
      *
-     * <p>サピエのダウンロードは、検索結果一覧の各行に埋め込まれた
-     * {@code <form action="https://cntdwn.sapie.or.jp/download/download.aspx">} を
-     * そのままPOSTする仕組みになっている。フォームにはセッション固有の
-     * S00102 / S00103 / RTNTME や図書ごとの S00215 / S00224 等が含まれる。
-     * 検索時のゲストセッション(Cookie)のまま、そのフォームを送信するだけでよく、
-     * 会員ログインや資料詳細ページの経由は不要。</p>
+     * <p>サピエのダウンロードは、検索結果の各行に埋め込まれた選択情報
+     * (onclick=setJ31(no,cd,bibty)) を、ページの FDOWN フォームへ反映して
+     * download.aspx にPOSTする。未ログイン時は OpenID ログイン完了後の
+     * 認証済み FDOWN フォームへ選択情報を引き継いで再送する。</p>
      *
      * @param downloadForm 検索結果から抽出したダウンロードフォームの hidden input 一式
      * @param outputDir    出力先ディレクトリ
@@ -465,10 +578,14 @@ public class SapieLibraryClient implements Closeable {
      */
     public synchronized File download(Map<String, String> downloadForm, File outputDir)
             throws SapieLibraryException {
+        String traceId = newTraceId();
         if (downloadForm == null || downloadForm.isEmpty()) {
-            throw new SapieLibraryException("ダウンロードフォームが取得できていません。再検索してください。");
+            throw failure("ダウンロードフォームが取得できていません。再検索してください。",
+                    traceId, 0, null, null);
         }
-        return submitDownloadForm(downloadForm, outputDir, 0);
+        logger.info("ダウンロード開始: traceId={}, bookId={}, form={}",
+                traceId, downloadForm.get("S00224"), describeSelectedFields(downloadForm));
+        return submitDownloadForm(downloadForm, outputDir, 0, traceId);
     }
 
     private static final int MAX_DOWNLOAD_HOPS = 4;
@@ -478,16 +595,18 @@ public class SapieLibraryClient implements Closeable {
      * HTML（次のダウンロードフォームを含む中間ページ、またはログイン要求）なら
      * 次のフォームを辿る/ログインして再試行する。
      */
-    private File submitDownloadForm(Map<String, String> form, File outputDir, int hop)
-            throws SapieLibraryException {
+    private File submitDownloadForm(Map<String, String> form, File outputDir, int hop,
+                                    String traceId) throws SapieLibraryException {
         if (hop > MAX_DOWNLOAD_HOPS) {
-            throw new SapieLibraryException("ダウンロードの遷移が多すぎます（中断）");
+            throw failure("ダウンロードの遷移が多すぎます（中断）",
+                    traceId, hop, form.get(FORM_ACTION_KEY), null);
         }
 
         String actionUrl = form.get(FORM_ACTION_KEY);
         if (actionUrl == null || actionUrl.isEmpty()) {
             actionUrl = CN1MN1_URL;
         }
+        String safeActionUrl = safeUrl(actionUrl);
         String bookId = form.containsKey("S00224") ? form.get("S00224") : "download";
 
         FormBody.Builder builder = new FormBody.Builder();
@@ -498,9 +617,8 @@ public class SapieLibraryClient implements Closeable {
             builder.add(e.getKey(), e.getValue() != null ? e.getValue() : "");
         }
 
-        logger.info("ダウンロードフォーム送信(hop={}): url={}, S00224={}, S00215={}, RTNTME={}, params={}",
-                hop, actionUrl, form.get("S00224"), form.get("S00215"), form.get("RTNTME"),
-                form.keySet());
+        logger.info("ダウンロードフォーム送信(hop={}): traceId={}, url={}, {}, fields={}",
+                hop, traceId, safeActionUrl, describeSelectedFields(form), form.keySet());
 
         Request request = new Request.Builder()
                 .url(actionUrl)
@@ -509,88 +627,243 @@ public class SapieLibraryClient implements Closeable {
                 .build();
 
         try (Response response = httpClient.newCall(request).execute()) {
+            logger.debug("ダウンロード応答詳細: traceId={}, hop={}, HTTP {}, chain={}",
+                    traceId, hop, response.code(), describeResponseChain(response));
             if (!response.isSuccessful()) {
-                throw new SapieLibraryException("ダウンロードに失敗しました: HTTP " + response.code());
+                throw failure("ダウンロードに失敗しました: HTTP " + response.code(),
+                        traceId, hop, actionUrl,
+                        responseDiagnostics(response, null, null));
             }
             ResponseBody body = response.body();
             if (body == null) {
-                throw new SapieLibraryException("ダウンロードレスポンスが空です");
+                throw failure("ダウンロードレスポンスが空です", traceId, hop, actionUrl,
+                        responseDiagnostics(response, null, null));
             }
 
-            String contentType = response.header("Content-Type", "").toLowerCase();
+            String contentType = response.header("Content-Type", "").toLowerCase(Locale.ROOT);
             String disposition = response.header("Content-Disposition");
+            boolean attachment = disposition != null
+                    && disposition.toLowerCase(Locale.ROOT).contains("attachment");
+            boolean textResponse = contentType.startsWith("text/")
+                    || contentType.contains("html")
+                    || contentType.contains("json")
+                    || contentType.contains("xml");
             boolean downloadable = contentType.contains("zip")
                     || contentType.contains("octet-stream")
                     || contentType.contains("pdf")
                     || contentType.contains("daisy")
-                    || (disposition != null && disposition.toLowerCase().contains("attachment"));
+                    || (attachment && !textResponse);
 
-            logger.info("ダウンロードレスポンス(hop={}): HTTP {}, Content-Type={}, Content-Disposition={}",
-                    hop, response.code(), contentType, disposition);
+            logger.info("ダウンロードレスポンス(hop={}): traceId={}, HTTP {}, Content-Type={}, Content-Disposition={}",
+                    hop, traceId, response.code(), contentType, disposition);
 
-            if (downloadable || (contentType.isEmpty() && disposition != null)) {
-                return saveDownloadedFile(body, bookId, response, outputDir);
+            if (downloadable || (contentType.isEmpty() && attachment)) {
+                File saved = saveDownloadedFile(body, bookId, response, outputDir);
+                String fileType = detectBookType(saved);
+                long size = saved.length();
+                String name = saved.getName();
+                logger.debug("保存ファイル検証: traceId={}, hop={}, name={}, size={}, type={}",
+                        traceId, hop, name, size, fileType);
+                if (!"UNKNOWN".equals(fileType)) {
+                    return saved;
+                }
+                saved.delete();
+                Map<String, String> diag = responseDiagnostics(response, contentType, disposition);
+                diag.put("fileName", name);
+                diag.put("fileSize", String.valueOf(size));
+                diag.put("fileType", fileType);
+                throw failure(
+                        "ダウンロードされたファイルが図書データではありません: " + name
+                                + " (" + size + " bytes)",
+                        traceId, hop, actionUrl, diag);
             }
 
             // HTMLが返った場合: ログイン要求 or 次のダウンロードフォームを含む中間ページ
             String html = decodeResponseBody(body);
             Document doc = Jsoup.parse(html);
+            String pageKind = describePage(doc);
+            String pageTitle = safeText(doc.title(), 80);
+            logger.debug("HTMLレスポンス: traceId={}, hop={}, page={}, title={}, forms={}",
+                    traceId, hop, pageKind, pageTitle, describeForms(doc));
 
             // ログインフォームが返ったらログインして同じフォームを再送信する
-            if (doc.selectFirst("input[name=uid], input#uid") != null) {
+            Element loginForm = findLoginForm(doc);
+            if (loginForm != null) {
+                Map<String, String> diag = responseDiagnostics(response, contentType, disposition);
+                diag.put("pageKind", pageKind);
+                diag.put("pageTitle", pageTitle);
                 if (loggedIn) {
-                    throw new SapieLibraryException("ログイン済みですがダウンロードにログインが要求されました");
+                    throw failure("ログイン済みですがダウンロードにログインが要求されました",
+                            traceId, hop, actionUrl, diag);
                 }
-                logger.info("ダウンロードにログインが必要。ログインして再試行します");
-                login();
-                return submitDownloadForm(form, outputDir, hop + 1);
+                logger.info("ダウンロードにログインが必要: traceId={}, hop={}", traceId, hop);
+                String loginAction = resolveAction(loginForm, response.request().url());
+                logger.debug("ログインフォーム: traceId={}, {}",
+                        traceId, describeForm(loginForm));
+                try {
+                    Document loginPage = login(loginAction, traceId);
+                    logger.debug("ログイン後ページ: traceId={}, page={}, forms={}",
+                            traceId, describePage(loginPage), describeForms(loginPage));
+                    Map<String, String> authenticatedForm =
+                            buildAuthenticatedDownloadForm(loginPage, form);
+                    if (authenticatedForm != null) {
+                        logger.info("ログイン後の認証済みフォームでダウンロードを再開します: traceId={}, action={}, {}",
+                                traceId, safeUrl(authenticatedForm.get(FORM_ACTION_KEY)),
+                                describeSelectedFields(authenticatedForm));
+                        return submitDownloadForm(authenticatedForm, outputDir, hop + 1, traceId);
+                    }
+                    logger.debug("認証済みFDOWNを取得できず元フォームを再送: traceId={}, hop={}",
+                            traceId, hop);
+                    return submitDownloadForm(form, outputDir, hop + 1, traceId);
+                } catch (SapieLibraryException e) {
+                    e.withDiagnostic("stage", "login")
+                            .withDiagnostic("traceId", traceId)
+                            .withDiagnostic("loginAction", safeUrl(loginAction));
+                    throw e;
+                }
             }
 
             // 次のダウンロードフォーム（「ダウン」submit を持つフォーム）を探して辿る
-            Map<String, String> nextForm = extractFormFromDoc(doc);
+            // ログイン済みセッションでは CN1MN1 への再送後に認証済み FDOWN
+            // (action=download.aspx) が返るが、図書の選択項目(S00224等)は空になる。
+            // 元のフォームから選択項目を引き継いで送信する。
+            Map<String, String> nextForm = buildAuthenticatedDownloadForm(doc, form);
+            if (nextForm == null) {
+                nextForm = extractFormFromDoc(doc);
+            }
             if (!nextForm.isEmpty()) {
-                logger.info("中間ページから次のダウンロードフォームを取得(hop={}): keys={}",
-                        hop, nextForm.keySet());
-                return submitDownloadForm(nextForm, outputDir, hop + 1);
+                logger.info("中間ページから次のダウンロードフォームを取得(hop={}): traceId={}, action={}, {}, fields={}",
+                        hop, traceId, safeUrl(nextForm.get(FORM_ACTION_KEY)),
+                        describeSelectedFields(nextForm), nextForm.keySet());
+                return submitDownloadForm(nextForm, outputDir, hop + 1, traceId);
             }
 
             // それ以外はエラー
             String serverMessage = extractErrorMessage(doc);
             String htmlSummary = summarizeHtml(doc);
-            logger.error("ダウンロード失敗(hop={})。HTTP {}, CT={}, CD={}, 本文抜粋: {}",
-                    hop, response.code(), contentType, disposition, htmlSummary);
-            String diag = "[hop=" + hop + ", HTTP " + response.code() + ", CT=" + contentType
+            Map<String, String> diag = responseDiagnostics(response, contentType, disposition);
+            diag.put("pageKind", pageKind);
+            diag.put("pageTitle", pageTitle);
+            if (serverMessage != null && !serverMessage.isEmpty()) {
+                diag.put("serverMessage", safeText(serverMessage, 160));
+            }
+            logger.error("ダウンロード失敗(hop={}): traceId={}, HTTP {}, CT={}, CD={}, page={}, 本文抜粋: {}",
+                    hop, traceId, response.code(), contentType, disposition, pageKind, htmlSummary);
+            String summary = "[hop=" + hop + ", HTTP " + response.code() + ", CT=" + contentType
                     + ", CD=" + disposition + "] 本文抜粋: " + htmlSummary;
             if (serverMessage != null && !serverMessage.isEmpty()) {
-                throw new SapieLibraryException("ダウンロードに失敗しました: " + serverMessage + " / " + diag);
+                throw failure("ダウンロードに失敗しました: " + serverMessage + " / " + summary,
+                        traceId, hop, actionUrl, diag);
             }
-            throw new SapieLibraryException(
-                    "ダウンロードに失敗しました（ファイルを取得できません） / " + diag);
+            throw failure(
+                    "ダウンロードに失敗しました（ファイルを取得できません） / " + summary,
+                    traceId, hop, actionUrl, diag);
         } catch (IOException e) {
-            throw new SapieLibraryException("ダウンロード中にネットワークエラーが発生しました", e);
+            Map<String, String> diag = new LinkedHashMap<>();
+            diag.put("error", e.getClass().getSimpleName());
+            throw failure("ダウンロード中にネットワークエラーが発生しました", e,
+                    traceId, hop, actionUrl, diag);
         }
+    }
+
+    /**
+     * ログイン後または認証済み中間ページに含まれる FDOWN フォームへ、
+     * 元のフォームで選択した図書の選択項目を引き継いで返す。
+     * 適切なフォームが無ければ null。
+     */
+    Map<String, String> buildAuthenticatedDownloadForm(Document page,
+                                                       Map<String, String> originalForm) {
+        if (page == null || originalForm == null) {
+            return null;
+        }
+        Element fdown = page.selectFirst("form[name=FDOWN]");
+        if (fdown == null) {
+            return null;
+        }
+        String action = fdown.attr("action");
+        if (action == null
+                || !action.toLowerCase(Locale.ROOT).contains("download")) {
+            return null;
+        }
+        Map<String, String> params = extractFormParams(fdown);
+        if (!params.containsKey("S00102") || !params.containsKey("RTNTME")) {
+            return null;
+        }
+        for (String key : new String[]{"S00202", "S00215", "S00222", "S00224"}) {
+            String value = originalForm.get(key);
+            if (value != null) {
+                params.put(key, value);
+            }
+        }
+        if (params.get("S00224") == null || params.get("S00224").isEmpty()) {
+            return null;
+        }
+        return params;
+    }
+
+    /**
+     * ログインID入力欄を含むログインフォームを返す。無ければ null。
+     */
+    private Element findLoginForm(Document doc) {
+        if (doc == null) {
+            return null;
+        }
+        for (Element form : doc.select("form")) {
+            if (form.selectFirst("input[name=uid], input#uid") != null) {
+                return form;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * フォームの action 属性をレスポンスURL基準で絶対URLに解決する。
+     * action が無ければ基準URLを返す。
+     */
+    private String resolveAction(Element form, HttpUrl baseUrl) {
+        HttpUrl fallback = baseUrl != null ? baseUrl : HttpUrl.parse(LOGIN_URL);
+        if (form == null) {
+            return fallback != null ? fallback.toString() : LOGIN_URL;
+        }
+        String action = form.attr("action");
+        if (action == null || action.isEmpty()) {
+            return fallback != null ? fallback.toString() : LOGIN_URL;
+        }
+        HttpUrl resolved = fallback != null ? fallback.resolve(action) : HttpUrl.parse(action);
+        return resolved != null ? resolved.toString() : action;
     }
 
     /**
      * 任意のDocumentから「ダウン」submit を持つフォームを1つ抽出する。
      * 中間ページ上のダウンロードフォーム追跡に使う。
      */
-    private Map<String, String> extractFormFromDoc(Document doc) {
+    Map<String, String> extractFormFromDoc(Document doc) {
         Map<String, String> params = new LinkedHashMap<>();
         Element form = null;
+        // 認証後の中間ページには、submit要素を持たない自動送信フォーム
+        // (action=https://cntdwn.sapie.or.jp/download/download.aspx) が含まれる。
+        // 「検索結果ダウンロード」等の別フォームより先に、action が download の
+        // フォームを必ず優先する。
         for (Element f : doc.select("form")) {
-            Element submit = findSubmitElement(f);
-            if (submit != null) {
-                // ダウンロードらしきフォームを優先（action に download を含む、または submit値がダウン）
-                String submitVal = submitLabel(submit);
-                String action = f.attr("action");
-                if ((action != null && action.contains("download"))
-                        || (submitVal != null && submitVal.contains("ダウン"))) {
-                    form = f;
-                    break;
-                }
-                if (form == null) {
-                    form = f; // フォールバック
+            String action = f.attr("action");
+            if (action != null && action.toLowerCase(Locale.ROOT).contains("download")) {
+                form = f;
+                break;
+            }
+        }
+        if (form == null) {
+            for (Element f : doc.select("form")) {
+                Element submit = findSubmitElement(f);
+                if (submit != null) {
+                    // submit値が「ダウン」のフォームを優先する
+                    String submitVal = submitLabel(submit);
+                    if (submitVal != null && submitVal.contains("ダウン")) {
+                        form = f;
+                        break;
+                    }
+                    if (form == null) {
+                        form = f; // フォールバック
+                    }
                 }
             }
         }
@@ -615,6 +888,45 @@ public class SapieLibraryClient implements Closeable {
             params.put(name, input.attr("value"));
         }
         return params;
+    }
+
+    /**
+     * ダウンロード結果が実際に図書アーカイブ(ZIP/EPUB)またはPDFかを先頭マジックで確認する。
+     * ログイン画面HTMLや検索結果テキストを図書として保存・成功表示しないための防御。
+     */
+    static boolean isBookFile(File file) {
+        return !"UNKNOWN".equals(detectBookType(file));
+    }
+
+    /**
+     * 先頭マジックから図書ファイル種別を判定する。ログ用に種別名を返す。
+     */
+    static String detectBookType(File file) {
+        if (file == null || !file.exists() || file.length() < 4) {
+            return "UNKNOWN";
+        }
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] header = new byte[4];
+            int read = in.read(header);
+            if (read < 4) {
+                return "UNKNOWN";
+            }
+            // ZIP / EPUB
+            if (header[0] == 'P' && header[1] == 'K'
+                    && ((header[2] == 3 && header[3] == 4)
+                    || (header[2] == 5 && header[3] == 6)
+                    || (header[2] == 7 && header[3] == 8))) {
+                return "ZIP";
+            }
+            // PDF
+            if (header[0] == '%' && header[1] == 'P'
+                    && header[2] == 'D' && header[3] == 'F') {
+                return "PDF";
+            }
+            return "UNKNOWN";
+        } catch (IOException e) {
+            return "UNKNOWN";
+        }
     }
 
     private File saveDownloadedFile(ResponseBody body, String bookId, Response response,
@@ -661,6 +973,203 @@ public class SapieLibraryClient implements Closeable {
     }
 
     // ========== 内部ヘルパー ==========
+
+    private static String newTraceId() {
+        return UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    /**
+     * クエリ文字列を除いたURLを返す（トークン・検索語をログへ出さない）。
+     */
+    static String safeUrl(String url) {
+        if (url == null) {
+            return "";
+        }
+        HttpUrl parsed = HttpUrl.parse(url);
+        if (parsed != null) {
+            return safeUrl(parsed);
+        }
+        int query = url.indexOf('?');
+        return query >= 0 ? url.substring(0, query) : url;
+    }
+
+    private static String safeUrl(HttpUrl url) {
+        if (url == null) {
+            return "";
+        }
+        return url.scheme() + "://" + url.host() + url.encodedPath();
+    }
+
+    /**
+     * セッショントークンを含む可能性がある動的Cookie名をマスクする。
+     */
+    static String maskCookieName(String name) {
+        if (name == null) {
+            return "";
+        }
+        if (name.startsWith("sapie_auth.")) {
+            return "sapie_auth.*";
+        }
+        return name;
+    }
+
+    private static String safeText(String text, int maxLength) {
+        if (text == null) {
+            return "";
+        }
+        String normalized = text.replaceAll("\\s+", " ").trim();
+        if (normalized.length() <= maxLength) {
+            return normalized;
+        }
+        return normalized.substring(0, maxLength) + "...";
+    }
+
+    /**
+     * ダウンロードフォームの非機微な選択項目だけをログ用に要約する。
+     * セッショントークン(S00102/S00103/S00221/RTNTME等)は含めない。
+     */
+    static String describeSelectedFields(Map<String, String> form) {
+        if (form == null || form.isEmpty()) {
+            return "selection=none";
+        }
+        String[] keys = {"S00101", "S00202", "S00212", "S00215", "S00222", "S00224", "S00263"};
+        StringBuilder sb = new StringBuilder();
+        for (String key : keys) {
+            if (form.containsKey(key)) {
+                if (sb.length() > 0) {
+                    sb.append(", ");
+                }
+                sb.append(key).append('=').append(safeText(form.get(key), 80));
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : "selection=none";
+    }
+
+    private static String describeResponseChain(Response response) {
+        List<String> chain = new ArrayList<>();
+        for (Response r = response; r != null; r = r.priorResponse()) {
+            chain.add(0, r.code() + " " + safeUrl(r.request().url()));
+        }
+        return String.join(" -> ", chain);
+    }
+
+    private String describePage(Document doc) {
+        if (doc == null) {
+            return "null";
+        }
+        if (findLoginForm(doc) != null) {
+            return "login";
+        }
+        boolean search = doc.selectFirst("table.FULL") != null;
+        Element fdown = doc.selectFirst("form[name=FDOWN]");
+        boolean download = fdown != null
+                && fdown.attr("action").toLowerCase(Locale.ROOT).contains("download");
+        if (search && download) {
+            return "search-results+download-form";
+        }
+        if (search) {
+            return "search-results";
+        }
+        if (download) {
+            return "download-form";
+        }
+        if (extractErrorMessage(doc) != null) {
+            return "error-page";
+        }
+        return "html";
+    }
+
+    /**
+     * フォームの action / name / 入力欄の名前だけを出力する（値は出さない）。
+     */
+    private String describeForm(Element form) {
+        if (form == null) {
+            return "form=null";
+        }
+        StringBuilder names = new StringBuilder();
+        for (Element field : form.select("input,button,select,textarea")) {
+            String name = field.attr("name");
+            if (name.isEmpty()) {
+                continue;
+            }
+            if (names.length() > 0) {
+                names.append(',');
+            }
+            names.append(name);
+        }
+        return "action=" + safeUrl(form.attr("action"))
+                + ", name=" + form.attr("name")
+                + ", fields=[" + names + "]";
+    }
+
+    private String describeForms(Document doc) {
+        if (doc == null) {
+            return "[]";
+        }
+        StringBuilder sb = new StringBuilder("[");
+        int count = 0;
+        for (Element form : doc.select("form")) {
+            if (count >= 6) {
+                sb.append(", ...");
+                break;
+            }
+            if (count > 0) {
+                sb.append("; ");
+            }
+            sb.append(describeForm(form));
+            count++;
+        }
+        return sb.append(']').toString();
+    }
+
+    private static Map<String, String> responseDiagnostics(Response response,
+                                                           String contentType,
+                                                           String disposition) {
+        Map<String, String> diag = new LinkedHashMap<>();
+        if (response != null) {
+            diag.put("httpStatus", String.valueOf(response.code()));
+            diag.put("finalUrl", safeUrl(response.request().url()));
+        }
+        if (contentType != null) {
+            diag.put("contentType", contentType);
+        }
+        if (disposition != null) {
+            diag.put("contentDisposition", safeText(disposition, 160));
+        }
+        return diag;
+    }
+
+    private static SapieLibraryException failure(String message, String traceId, int hop,
+                                                 String actionUrl,
+                                                 Map<String, String> extras) {
+        SapieLibraryException ex = new SapieLibraryException(message);
+        populateFailureDiagnostics(ex, traceId, hop, actionUrl, extras);
+        return ex;
+    }
+
+    private static SapieLibraryException failure(String message, Throwable cause,
+                                                 String traceId, int hop,
+                                                 String actionUrl,
+                                                 Map<String, String> extras) {
+        SapieLibraryException ex = new SapieLibraryException(message, cause);
+        populateFailureDiagnostics(ex, traceId, hop, actionUrl, extras);
+        return ex;
+    }
+
+    private static void populateFailureDiagnostics(SapieLibraryException ex,
+                                                   String traceId, int hop,
+                                                   String actionUrl,
+                                                   Map<String, String> extras) {
+        ex.withDiagnostic("stage", "download")
+                .withDiagnostic("traceId", traceId)
+                .withDiagnostic("hop", String.valueOf(hop))
+                .withDiagnostic("url", safeUrl(actionUrl));
+        if (extras != null) {
+            for (Map.Entry<String, String> entry : extras.entrySet()) {
+                ex.withDiagnostic(entry.getKey(), entry.getValue());
+            }
+        }
+    }
 
     /**
      * サピエのエラーHTMLからメッセージらしきテキストを抽出する。

@@ -434,13 +434,15 @@ public class DaisyEbookReaderVisualModeActivity extends DaisyEbookReaderBaseMode
     protected void onResume() {
         super.onResume();
         // 即座にボタン表示を実態に合わせる
-        if (presenter != null && presenter.isReadAloudMode()) {
-            // TTS モードでは復帰時は常に停止状態
-            mImgButton.setImageResource(R.drawable.media_play);
-        } else if (mPlayer != null && mPlayer.isPlaying()) {
-            mImgButton.setImageResource(R.drawable.media_pause);
-        } else {
-            mImgButton.setImageResource(R.drawable.media_play);
+        if (mImgButton != null) {
+            if (presenter != null && presenter.isReadAloudMode()) {
+                // TTS モードでは復帰時は常に停止状態
+                mImgButton.setImageResource(R.drawable.media_play);
+            } else if (mPlayer != null && mPlayer.isPlaying()) {
+                mImgButton.setImageResource(R.drawable.media_pause);
+            } else {
+                mImgButton.setImageResource(R.drawable.media_play);
+            }
         }
 
         if (mBook != null && mNeedReadBook) {
