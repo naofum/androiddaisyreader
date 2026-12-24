@@ -153,6 +153,8 @@ public class Constants {
     public static final int SUBMENU_PRIVACY_POLICY = 12;
     /** Id item menu license of sub menu */
     public static final int SUBMENU_LICENSE = 13;
+    /** Id item menu help of sub menu */
+    public static final int SUBMENU_HELP = 14;
 
     // All message on simple mode activity.
     /** Id of message "simple mode" to speak by tts on simple mode */

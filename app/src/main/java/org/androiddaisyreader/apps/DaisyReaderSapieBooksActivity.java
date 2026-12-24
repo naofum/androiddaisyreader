@@ -10,6 +10,8 @@ import java.util.concurrent.Executors;
 
 import org.androiddaisyreader.adapter.DaisyBookPagingAdapter;
 import org.androiddaisyreader.base.DaisyEbookReaderBaseActivity;
+import org.androiddaisyreader.help.DaisyReaderHelpDetailActivity;
+import org.androiddaisyreader.help.HelpContent;
 import org.androiddaisyreader.model.DaisyBookInfo;
 import org.androiddaisyreader.player.IntentController;
 import org.androiddaisyreader.sapieconvert.SapieLibraryClient;
@@ -33,6 +35,7 @@ import android.text.Spannable;
 import android.text.TextWatcher;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.Menu;
 import android.view.MenuItem;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -174,8 +177,19 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
     }
 
     @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        menu.add(0, Constants.SUBMENU_HELP, 1, R.string.submenu_help)
+                .setIcon(R.drawable.ic_menu_help)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+        return true;
+    }
+
+    @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         switch (item.getItemId()) {
+            case Constants.SUBMENU_HELP:
+                DaisyReaderHelpDetailActivity.open(this, HelpContent.ID_SAPIE_LIBRARY);
+                return true;
             case android.R.id.home:
                 backToTopScreen();
                 break;

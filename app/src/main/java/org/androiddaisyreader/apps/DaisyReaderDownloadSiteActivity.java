@@ -8,6 +8,8 @@ import java.util.List;
 
 import org.androiddaisyreader.adapter.WebsiteAdapter;
 import org.androiddaisyreader.base.DaisyEbookReaderBaseActivity;
+import org.androiddaisyreader.help.DaisyReaderHelpDetailActivity;
+import org.androiddaisyreader.help.HelpContent;
 import org.androiddaisyreader.metadata.MetaDataHandler;
 import org.androiddaisyreader.model.Website;
 import org.androiddaisyreader.utils.Constants;
@@ -17,6 +19,7 @@ import org.w3c.dom.NodeList;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.widget.AdapterView;
@@ -56,9 +59,19 @@ public class DaisyReaderDownloadSiteActivity extends DaisyEbookReaderBaseActivit
     }
 
     @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        menu.add(0, Constants.SUBMENU_HELP, 1, R.string.submenu_help)
+                .setIcon(R.drawable.ic_menu_help)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+        return true;
+    }
+
+    @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         switch (item.getItemId()) {
-
+        case Constants.SUBMENU_HELP:
+            DaisyReaderHelpDetailActivity.open(this, HelpContent.ID_DOWNLOAD_BOOKS);
+            return true;
         case android.R.id.home:
             backToTopScreen();
             break;

@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
@@ -31,6 +32,8 @@ import com.github.library.dodp.model.Resources;
 import com.github.naofum.androiddaisyreader.R;
 
 import org.androiddaisyreader.base.DaisyEbookReaderBaseActivity;
+import org.androiddaisyreader.help.DaisyReaderHelpDetailActivity;
+import org.androiddaisyreader.help.HelpContent;
 import org.androiddaisyreader.model.DaisyBookInfo;
 import org.androiddaisyreader.sapie.SapieDodpClient;
 import org.androiddaisyreader.sapie.menu.Choice;
@@ -297,7 +300,19 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
     }
 
     @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        menu.add(0, Constants.SUBMENU_HELP, 1, R.string.submenu_help)
+                .setIcon(R.drawable.ic_menu_help)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+        return true;
+    }
+
+    @Override
     public boolean onOptionsItemSelected(MenuItem item) {
+        if (item.getItemId() == Constants.SUBMENU_HELP) {
+            DaisyReaderHelpDetailActivity.open(this, HelpContent.ID_SAPIE_DODP);
+            return true;
+        }
         if (item.getItemId() == android.R.id.home) {
             onBackPressed();
             return true;

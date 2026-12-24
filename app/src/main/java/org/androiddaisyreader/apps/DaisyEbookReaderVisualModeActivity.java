@@ -11,6 +11,8 @@ import org.androiddaisyreader.AudioCallbackListener;
 import org.androiddaisyreader.base.DaisyEbookReaderBaseModeActivity;
 import org.androiddaisyreader.base.DaisyEbookReaderBaseMode;
 import org.androiddaisyreader.controller.AudioPlayerController;
+import org.androiddaisyreader.help.DaisyReaderHelpDetailActivity;
+import org.androiddaisyreader.help.HelpContent;
 import org.androiddaisyreader.model.Audio;
 import org.androiddaisyreader.model.Bookmark;
 import org.androiddaisyreader.model.CurrentInformation;
@@ -192,6 +194,9 @@ public class DaisyEbookReaderVisualModeActivity extends DaisyEbookReaderBaseMode
         subMenu.add(0, Constants.SUBMENU_SETTINGS, order++, R.string.submenu_settings).setIcon(
                 R.raw.settings);
 
+        subMenu.add(0, Constants.SUBMENU_HELP, order++, R.string.submenu_help)
+                .setIcon(R.drawable.ic_menu_help);
+
         MenuItem subMenuItem = subMenu.getItem();
         subMenuItem.setIcon(R.raw.ic_menu_32x32);
         subMenuItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
@@ -238,6 +243,10 @@ public class DaisyEbookReaderVisualModeActivity extends DaisyEbookReaderBaseMode
             // go to search
         case Constants.SUBMENU_SEARCH:
             pushToDialogSearch();
+            return true;
+            // show help for visual mode
+        case Constants.SUBMENU_HELP:
+            DaisyReaderHelpDetailActivity.open(this, HelpContent.ID_VISUAL_MODE);
             return true;
             // back to previous screen
         case android.R.id.home:

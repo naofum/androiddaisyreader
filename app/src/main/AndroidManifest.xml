@@ -121,6 +121,20 @@
             android:label="@string/sapie_books"
             android:screenOrientation="portrait" >
         </activity>
+        <activity
+            android:name="org.androiddaisyreader.help.DaisyReaderHelpActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|uiMode|screenSize|locale"
+            android:exported="false"
+            android:label="@string/help_title"
+            android:screenOrientation="portrait" >
+        </activity>
+        <activity
+            android:name="org.androiddaisyreader.help.DaisyReaderHelpDetailActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|uiMode|screenSize|locale"
+            android:exported="false"
+            android:label="@string/help_title"
+            android:screenOrientation="portrait" >
+        </activity>
 
         <uses-library android:name="android.test.runner" />
 

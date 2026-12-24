@@ -177,4 +177,39 @@
     <string name="privacy_policy_text">This application (DaisyBook Reader) handles user information according to the following policy.\n\n1. Information collected\nIn principle, this application does not collect personal information.\nOnly when you use the \u201cSend log\u201d feature, device information (model, OS version), app version, and error logs are sent to the developer\u0027s email address for troubleshooting.\n\n2. Handling of credentials\nSapie Library and ChattyLib IDs and passwords are stored only on the device in encrypted form and are never sent externally.\n\n3. Third-party provision\nCollected information is not provided to third parties.\n\n4. Contact\nFor inquiries regarding this policy, please contact naofum@gmail.com.</string>
     <string name="license_text">This application uses the following open source software:\n\n\u2022 OkHttp (Apache License 2.0)\n\u2022 jsoup (MIT License)\n\u2022 PDFBox / PdfBox-Android (Apache License 2.0)\n\u2022 JLayer (LGPL)\n\u2022 SLF4J (MIT License)\n\u2022 epublib (LGPL 3.0)\n\u2022 Apache Commons IO (Apache License 2.0)\n\u2022 Apache Commons Lang (Apache License 2.0)\n\u2022 AndroidX (Apache License 2.0)\n\u2022 Material Components (Apache License 2.0)\n\u2022 Android Directory Chooser (Apache License 2.0)\n\nThis application itself is licensed under GPLv3.\nPlease refer to the respective license terms of each library.</string>
 
+    <!-- Help -->
+    <string name="help_title">Help</string>
+    <string name="submenu_help">Help</string>
+    <string name="help_intro">Select an item to view detailed instructions.</string>
+    <string name="help_read_aloud">Read this page aloud</string>
+    <string name="help_previous_topic">Previous topic</string>
+    <string name="help_next_topic">Next topic</string>
+    <string name="help_back_to_topics">Back to topics</string>
+    <string name="help_topic_basic">Basic operations</string>
+    <string name="help_topic_basic_summary">Screen controls and opening books</string>
+    <string name="help_topic_basic_body">This app reads DAISY books and EPUB books.\n\nOn the main screen, tap a large button once to hear its label, and double-tap it to open it. When TalkBack is on, focus an item and double-tap to activate it.\n\nWhen you open a book, the player mode selection screen appears. Choose Simple mode or Visual mode.\n\nIn the reading screen, the menu lets you use the table of contents, search, bookmarks, settings, and switch between Simple mode and Visual mode.</string>
+    <string name="help_topic_open_books">Open books and recent books</string>
+    <string name="help_topic_open_books_summary">Opening books on the device and history</string>
+    <string name="help_topic_open_books_body">Use Open Books to choose a ZIP or EPUB book stored on the device and open it.\n\nRecently Opened Books shows books you have opened before. Select a book to continue reading from the last position.\n\nFrom the menu of Recently Opened Books, choose Clear all to delete the history and cache of recently opened books.</string>
+    <string name="help_topic_scan_books">Scan books</string>
+    <string name="help_topic_scan_books_summary">Find books in folders and add them to the list</string>
+    <string name="help_topic_scan_books_body">Scan Books searches a folder on the device for DAISY books and EPUB books.\n\nSelect a folder to scan, and the books found there are added to the list. Follow the instructions on the screen to choose or change the folder.</string>
+    <string name="help_topic_download_books">Download books</string>
+    <string name="help_topic_download_books_summary">Save books from download sites</string>
+    <string name="help_topic_download_books_body">Choose a site from Download Books to view a list of books. Select a book to download it.\n\nDownloaded books are saved in the Download/DaisyReader folder on the device and can be opened from Downloaded Books or Recently Opened Books.\n\nSapie Library and ChattyLib can be used only when their ID and password are registered in Settings.</string>
+    <string name="help_topic_simple_mode">Simple mode</string>
+    <string name="help_topic_simple_mode_summary">Audio-focused simple reading screen</string>
+    <string name="help_topic_visual_mode">Visual mode</string>
+    <string name="help_topic_visual_mode_summary">Read text on screen and operate playback</string>
+    <string name="help_topic_visual_mode_body">Visual mode displays the book text on the screen.\n\nUse the buttons at the bottom of the screen to move to the previous or next section or sentence. For books with audio, use the play and pause buttons to control playback.\n\nFrom the menu at the top of the screen, you can use the table of contents, search, bookmarks, settings, and switch to Simple mode.\n\nText color, background color, night mode, and read-aloud settings can be changed in Settings.</string>
+    <string name="help_topic_sapie_library">Search and download with Sapie Library</string>
+    <string name="help_topic_sapie_library_summary">Sapie ID and password registration is required</string>
+    <string name="help_topic_sapie_library_body">To search or download books with Sapie Library, you must register your Sapie ID and password in Settings. Without registration, Sapie Library cannot be used and is not shown in the Download Books screen either.\n\nAfter registration, choose Sapie Library from Download Books to open the search screen. Enter at least two characters of the title or author in the search field to show a list of books.\n\nSelect a book and download it to save it on the device. You can open it from Downloaded Books or Recently Opened Books. The Sapie Library button on the main screen opens the member Sapie Library (DODP) screen.</string>
+    <string name="help_topic_sapie_dodp">Sapie Library (DODP)</string>
+    <string name="help_topic_sapie_dodp_summary">Member menu for browsing and downloading</string>
+    <string name="help_topic_sapie_dodp_body">Sapie Library (DODP) can be used only when your Sapie ID and password are registered. Open it from the Sapie Library button on the main screen.\n\nUse menus such as Announcements, Borrowed, and New arrivals to find and browse books. Books in the borrowed list can be downloaded and read. Use Delete to return books you no longer need.\n\nThe borrowed list has a limit on the number of books. When the limit is reached, delete books you no longer need before using the service.\n\nWhile downloading, progress is shown and the cancel button stops the download.</string>
+    <string name="help_topic_settings_log">Settings and sending logs</string>
+    <string name="help_topic_settings_log_summary">Display, speech settings, and sending logs</string>
+    <string name="help_topic_settings_log_body">From Settings in the menu, you can change text color, background color, night mode, read-aloud language, and speed. Register IDs and passwords for Sapie Library and ChattyLib in Settings as well.\n\nChoose Send log from the menu to send app operation logs and recent error information by email. Passwords and credential values are not included in the logs. Logs help investigate problems when they occur.</string>
+
 </resources>

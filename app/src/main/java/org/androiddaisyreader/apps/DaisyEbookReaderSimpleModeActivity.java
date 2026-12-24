@@ -757,6 +757,7 @@ public class DaisyEbookReaderSimpleModeActivity extends DaisyEbookReaderBaseMode
         ImageView imageView = new ImageView(getSupportActionBar().getThemedContext());
         imageView.setScaleType(ImageView.ScaleType.CENTER);
         imageView.setImageResource(R.drawable.ic_menu_help);
+        imageView.setContentDescription(getString(R.string.help_title));
         ActionBar.LayoutParams layoutParams = new ActionBar.LayoutParams(
                 ActionBar.LayoutParams.WRAP_CONTENT,
                 ActionBar.LayoutParams.WRAP_CONTENT, Gravity.RIGHT | Gravity.CENTER_VERTICAL);
@@ -767,7 +768,7 @@ public class DaisyEbookReaderSimpleModeActivity extends DaisyEbookReaderBaseMode
             public void onClick(View v) {
                 final boolean current = mCurrent != null && mCurrent.getPlaying();
                 setMediaPause();
-                String helpText = "この画面の使い方を説明します。画面をタップすると再生と一時停止を切り替えます。ダブルタップすると目次を表示します。下にスライドすると次の章に移動します。うえにスライドすると前の章に移動します。右にスライドすると次のぶんに移動します。左にスライドすると前のぶんに移動します。";
+        String helpText = getString(R.string.help_simple_mode);
                 if (mTts != null) {
                     mTts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
                         @Override

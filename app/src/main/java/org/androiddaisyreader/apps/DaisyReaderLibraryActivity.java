@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 import org.androiddaisyreader.base.DaisyEbookReaderBaseActivity;
+import org.androiddaisyreader.help.DaisyReaderHelpActivity;
 import org.androiddaisyreader.player.IntentController;
 import org.androiddaisyreader.utils.Constants;
 import org.androiddaisyreader.worker.DaisyEbookReaderWorker;
@@ -75,6 +76,7 @@ public class DaisyReaderLibraryActivity extends DaisyEbookReaderBaseActivity {
         findViewById(R.id.btnDownloadBooks).setOnClickListener(this);
         findViewById(R.id.btnSapie).setOnClickListener(this);
         findViewById(R.id.btnOpenBooks).setOnClickListener(this);
+        findViewById(R.id.btnHelp).setOnClickListener(this);
 
         createFolderContainXml();
         deleteCurrentInformation();
@@ -362,6 +364,8 @@ public class DaisyReaderLibraryActivity extends DaisyEbookReaderBaseActivity {
         } else if (activityID == R.id.btnOpenBooks) {
             openBookPicker();
             return;
+        } else if (activityID == R.id.btnHelp) {
+            intent = new Intent(this, DaisyReaderHelpActivity.class);
         } else {
             return;
         }

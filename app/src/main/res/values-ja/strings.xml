@@ -176,4 +176,39 @@
     <string name="privacy_policy_text">本アプリ（デイジーリーダー）は、以下の方針に基づき利用者の情報を扱います。\n\n1. 収集する情報\n本アプリは、原則として利用者の個人情報を収集しません。\n「ログを送信」機能を利用した場合のみ、問題解決のために端末情報（機種名・OSバージョン）・アプリバージョン・エラーログを開発者のメールアドレスへ送信します。\n\n2. 認証情報の取り扱い\n図書館にログインするID・パスワードは、端末内にのみ暗号化して保存され、外部に送信されることはありません。\n\n3. 第三者提供\n収集した情報を第三者に提供することはありません。\n\n4. お問い合わせ\n本ポリシーに関するお問い合わせは naofum@gmail.com までお願いします。</string>
     <string name="license_text">本アプリは以下のオープンソースソフトウェアを使用しています。\n\n・OkHttp（Apache License 2.0）\n・jsoup（MIT License）\n・PDFBox / PdfBox-Android（Apache License 2.0）\n・JLayer（LGPL）\n・SLF4J（MIT License）\n・epublib（LGPL 3.0）\n・Apache Commons IO（Apache License 2.0）\n・Apache Commons Lang（Apache License 2.0）\n・AndroidX（Apache License 2.0）\n・Material Components（Apache License 2.0）\n・Android Directory Chooser（Apache License 2.0）\n\n本アプリ本体は GPLv3 でライセンスされています。\n各ライブラリの詳細はそれぞれのライセンス条項をご確認ください。</string>
 
+    <!-- ヘルプ -->
+    <string name="help_title">使い方</string>
+    <string name="submenu_help">使い方</string>
+    <string name="help_intro">項目を選ぶと詳しい説明を表示します。</string>
+    <string name="help_read_aloud">このページを読み上げる</string>
+    <string name="help_previous_topic">前の項目</string>
+    <string name="help_next_topic">次の項目</string>
+    <string name="help_back_to_topics">目次へ戻る</string>
+    <string name="help_topic_basic">基本操作</string>
+    <string name="help_topic_basic_summary">画面の操作と本の開き方</string>
+    <string name="help_topic_basic_body">このアプリは、デイジー図書（DAISY）やEPUB形式の本を読むためのアプリです。\n\nメイン画面の大きなボタンは、1回タップすると内容を読み上げ、2回続けてタップすると決定します。トークバックを使用している場合は、フォーカスを合わせてから2回タップして決定します。\n\n本を開くと、使用するプレーヤーのモードを選ぶ画面が表示されます。シンプルモードとビジュアルモードのどちらかを選んでください。\n\n本を読む画面では、メニューから目次、検索、ブックマーク、設定、シンプルモードとビジュアルモードの切り替えを利用できます。</string>
+    <string name="help_topic_open_books">本を開く・最近開いた本</string>
+    <string name="help_topic_open_books_summary">端末内の本を開く方法と履歴</string>
+    <string name="help_topic_open_books_body">「本を開く」から、端末内に保存されているZIP形式またはEPUB形式の本を選んで開けます。\n\n「最近開いた本」には、これまでに開いた本が表示されます。本を選ぶと、前回読んだ位置から続けて読むことができます。\n\n「最近開いた本」のメニューから「すべてクリア」を選ぶと、最近開いた本の一覧とキャッシュを削除できます。</string>
+    <string name="help_topic_scan_books">本のスキャン</string>
+    <string name="help_topic_scan_books_summary">フォルダ内の本を探して一覧に追加する</string>
+    <string name="help_topic_scan_books_body">「本のスキャン」では、端末内のフォルダを指定して、そのフォルダにあるデイジー図書やEPUB形式の本を探します。\n\nスキャンするフォルダを選択すると、見つかった本が一覧に追加されます。フォルダを変更する場合は、画面の案内に従って選択してください。</string>
+    <string name="help_topic_download_books">本のダウンロード</string>
+    <string name="help_topic_download_books_summary">ダウンロードサイトから本を保存する</string>
+    <string name="help_topic_download_books_body">「本のダウンロード」から利用できるサイトを選ぶと、本の一覧が表示されます。本を選んでダウンロードできます。\n\nダウンロードした本は、端末の「Download/DaisyReader」フォルダに保存され、「ダウンロード済の本」や「最近開いた本」から開けます。\n\nサピエ図書館とChattyLibは、設定画面でそれぞれのIDとパスワードを登録している場合だけ利用できます。</string>
+    <string name="help_topic_simple_mode">シンプルモードの使い方</string>
+    <string name="help_topic_simple_mode_summary">音声中心のシンプルな読書画面</string>
+    <string name="help_topic_visual_mode">ビジュアルモードの使い方</string>
+    <string name="help_topic_visual_mode_summary">本文を画面で読みながら操作する</string>
+    <string name="help_topic_visual_mode_body">ビジュアルモードでは、本の本文を画面に表示して読みます。\n\n画面下のボタンで、前後の章や前後のぶんに移動できます。音声がある本では、再生と一時停止のボタンで音声を操作できます。\n\n画面上部のメニューから、目次、検索、ブックマーク、設定、シンプルモードへの切り替えを利用できます。\n\n文字の色や背景色、夜間モード、読み上げの設定は設定画面で変更できます。</string>
+    <string name="help_topic_sapie_library">サピエ図書館で探す・ダウンロードする</string>
+    <string name="help_topic_sapie_library_summary">サピエIDとパスワードの登録が必要です</string>
+    <string name="help_topic_sapie_library_body">サピエ図書館で本を探したりダウンロードしたりするには、設定画面でサピエIDとパスワードを登録する必要があります。登録していない場合は利用できず、本のダウンロード画面にもサピエ図書館は表示されません。\n\n登録後、「本のダウンロード」から「サピエ図書館」を選ぶと検索画面が開きます。検索欄にタイトルや著者名を2文字以上入力すると、本の一覧が表示されます。\n\n本を選んでダウンロードすると端末に保存され、「ダウンロード済の本」や「最近開いた本」から開けます。メイン画面の「サピエ図書館」ボタンからは、会員向けのサピエ図書館（DODP）画面を開けます。</string>
+    <string name="help_topic_sapie_dodp">サピエ図書館（DODP）の使い方</string>
+    <string name="help_topic_sapie_dodp_summary">会員向けの閲覧・ダウンロードメニュー</string>
+    <string name="help_topic_sapie_dodp_body">サピエ図書館（DODP）は、サピエIDとパスワードを登録している場合だけ利用できます。メイン画面の「サピエ図書館」ボタンから開きます。\n\nお知らせや閲覧リスト、新着リストなどのメニューから、本を探したり閲覧したりできます。閲覧リストの本はダウンロードして読むことができ、不要になった本は「削除」で返却できます。\n\n閲覧リストには登録できる本の数に上限があります。上限に達した場合は、不要な本を削除してから利用してください。\n\nダウンロード中は進捗が表示され、キャンセルボタンで中断できます。</string>
+    <string name="help_topic_settings_log">設定・ログ送信について</string>
+    <string name="help_topic_settings_log_summary">表示や読み上げの設定とログ送信</string>
+    <string name="help_topic_settings_log_body">メニューの「設定」から、文字の色や背景色、夜間モード、読み上げの言語や速度などを変更できます。サピエ図書館やChattyLibを利用するためのIDとパスワードも設定画面で登録します。\n\nメニューの「ログを送信」を選ぶと、アプリの動作ログと直近のエラー情報をメールで送信できます。ログにはパスワードや認証情報の値は含まれません。問題が起きたときの調査に役立ちます。</string>
+
 </resources>
