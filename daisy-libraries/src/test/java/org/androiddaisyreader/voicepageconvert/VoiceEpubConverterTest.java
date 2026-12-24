@@ -42,6 +42,10 @@ class VoiceEpubConverterTest {
             assertNotNull(zip.getEntry("OEBPS/smil/chapter_0001.smil"));
             assertNotNull(zip.getEntry("OEBPS/smil/chapter_0003.smil"));
             assertNotNull(zip.getEntry("OEBPS/audio/audio_0001.mp3"));
+            try (InputStream in = zip.getInputStream(zip.getEntry("OEBPS/audio/audio_0001.mp3"))) {
+                org.junit.jupiter.api.Assertions.assertArrayEquals(
+                        new byte[]{0x49, 0x44, 0x33}, in.readAllBytes());
+            }
 
             String opf = readEntry(zip, "OEBPS/content.opf");
             assertTrue(opf.contains("version=\"3.0\""), "OPF must be EPUB3");

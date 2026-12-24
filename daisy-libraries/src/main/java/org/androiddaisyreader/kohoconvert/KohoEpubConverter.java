@@ -1,6 +1,7 @@
 package org.androiddaisyreader.kohoconvert;
 
 import nl.siegmann.epublib.domain.Book;
+import nl.siegmann.epublib.domain.FileResource;
 import nl.siegmann.epublib.domain.Metadata;
 import nl.siegmann.epublib.domain.Resource;
 import nl.siegmann.epublib.domain.SpineReference;
@@ -152,9 +153,8 @@ public class KohoEpubConverter {
             boolean hasAudio = false;
             File audioFile = new File(inputDir, row.audioFile);
             if (audioFile.isFile()) {
-                book.getResources().add(new Resource(audioFile.getName(),
-                        Files.readAllBytes(audioFile.toPath()), row.audioFile,
-                        MediatypeService.MP3, null));
+                book.getResources().add(new FileResource(audioFile.getName(),
+                        audioFile, row.audioFile, MediatypeService.MP3, null));
                 hasAudio = true;
             } else {
                 logger.warn("音声ファイルが見つからないため章から除外します: {}", row.audioFile);

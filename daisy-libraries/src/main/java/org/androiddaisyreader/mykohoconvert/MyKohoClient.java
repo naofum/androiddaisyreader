@@ -486,21 +486,45 @@ public class MyKohoClient implements Closeable {
             throw new IOException("PDFからテキストを抽出できませんでした: " + pdfFile);
         }
 
-        // 4b. PDFからページ画像をレンダリング（低DPI）
-        java.util.Map<Integer, byte[]> pageImages = PdfPageRenderer.render(pdfFile, 72);
+        // 4b. PDFからページ画像をファイルへレンダリング（低DPI）
+        File pageImageDir = new File(outputDir, "pages_" + myKohoCode);
+        deleteDirectory(pageImageDir);
+        java.util.Map<Integer, File> pageImages = null;
+        try {
+            pageImages = PdfPageRenderer.render(pdfFile, 72, pageImageDir);
 
-        // 5. MP3から音声セクションを検出
-        List<AudioSection> sections = Mp3SectionDetector.detect(mp3File, 100.0, 500, 20);
-        if (sections.isEmpty()) {
-            throw new IOException("MP3から音声セクションを検出できませんでした: " + mp3File);
+            // 5. MP3から音声セクションを検出
+            List<AudioSection> sections = Mp3SectionDetector.detect(mp3File, 100.0, 500, 20);
+            if (sections.isEmpty()) {
+                throw new IOException("MP3から音声セクションを検出できませんでした: " + mp3File);
+            }
+
+            // 6. 突き合わせ
+            TextAudioAligner.align(blocks, sections);
+
+            // 7. EPUB生成（ページ画像はFileResourceとしてストリーミング書き出し）
+            File epubFile = new File(outputDir, myKohoCode + ".epub");
+            return new PdfEpubConverter().convert(blocks, pageImages, mp3File, title, epubFile);
+        } finally {
+            deleteDirectory(pageImageDir);
         }
+    }
 
-        // 6. 突き合わせ
-        TextAudioAligner.align(blocks, sections);
-
-        // 7. EPUB生成
-        File epubFile = new File(outputDir, myKohoCode + ".epub");
-        return new PdfEpubConverter().convert(blocks, pageImages, mp3File, title, epubFile);
+    private static void deleteDirectory(File dir) {
+        if (dir == null || !dir.exists()) {
+            return;
+        }
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File file : files) {
+                if (file.isDirectory()) {
+                    deleteDirectory(file);
+                } else {
+                    file.delete();
+                }
+            }
+        }
+        dir.delete();
     }
 
     /**

@@ -333,17 +333,19 @@ public class MachiiroClient implements Closeable {
     // ========== ページ画像取得 ==========
 
     /**
-     * htmlUrlのHTMLからページ画像（data:image）を取得する。
+     * htmlUrlのHTMLからページ画像（data:image）を抽出し、imageDirへ保存する。
      *
      * @param htmlUrl ページ画像版のHTML URL
+     * @param imageDir 画像ファイルの出力先ディレクトリ
      * @return ページ画像のリスト
      * @throws MachiiroException 取得失敗時
      */
-    public synchronized List<PageImage> downloadPageImages(String htmlUrl) throws MachiiroException {
+    public synchronized List<PageImage> downloadPageImages(String htmlUrl, File imageDir)
+            throws MachiiroException {
         logger.info("ページ画像を取得します: {}", htmlUrl);
         try {
             String html = get(htmlUrl);
-            return new PageImageExtractor().extract(html);
+            return new PageImageExtractor().extract(html, imageDir);
         } catch (IOException e) {
             throw new MachiiroException("ページ画像の取得に失敗しました", e);
         }
@@ -364,19 +366,42 @@ public class MachiiroClient implements Closeable {
 
         Magazine magazine = getMagazine(issueId);
 
-        List<PageImage> images = new ArrayList<>();
-        if (magazine.getHtmlUrl() != null && !magazine.getHtmlUrl().isEmpty()) {
-            images = downloadPageImages(magazine.getHtmlUrl());
-        }
-
-        File epubFile = new File(outputDir, issueId + ".epub");
+        File imageDir = new File(outputDir, "machiiro_images_" + issueId);
+        deleteDirectory(imageDir);
         try {
-            new MachiiroEpubConverter().convert(magazine, images, epubFile);
-            logger.info("EPUBファイルを作成しました: {}", epubFile.getAbsolutePath());
-        } catch (MachiiroConvertException | IOException e) {
-            throw new MachiiroException("EPUB変換に失敗しました: issueId=" + issueId, e);
+            List<PageImage> images = new ArrayList<>();
+            if (magazine.getHtmlUrl() != null && !magazine.getHtmlUrl().isEmpty()) {
+                images = downloadPageImages(magazine.getHtmlUrl(), imageDir);
+            }
+
+            File epubFile = new File(outputDir, issueId + ".epub");
+            try {
+                new MachiiroEpubConverter().convert(magazine, images, epubFile);
+                logger.info("EPUBファイルを作成しました: {}", epubFile.getAbsolutePath());
+            } catch (MachiiroConvertException | IOException e) {
+                throw new MachiiroException("EPUB変換に失敗しました: issueId=" + issueId, e);
+            }
+            return epubFile;
+        } finally {
+            deleteDirectory(imageDir);
         }
-        return epubFile;
+    }
+
+    private static void deleteDirectory(File dir) {
+        if (dir == null || !dir.exists()) {
+            return;
+        }
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File file : files) {
+                if (file.isDirectory()) {
+                    deleteDirectory(file);
+                } else {
+                    file.delete();
+                }
+            }
+        }
+        dir.delete();
     }
 
     /**

@@ -2,6 +2,7 @@ package org.androiddaisyreader.aozoraconvert;
 
 import nl.siegmann.epublib.domain.Author;
 import nl.siegmann.epublib.domain.Book;
+import nl.siegmann.epublib.domain.FileResource;
 import nl.siegmann.epublib.domain.Metadata;
 import nl.siegmann.epublib.domain.Resource;
 import nl.siegmann.epublib.domain.SpineReference;
@@ -354,10 +355,9 @@ public class AozoraEpubConverter {
         if (files == null) return;
 
         for (File cssFile : files) {
-            byte[] content = Files.readAllBytes(cssFile.toPath());
-            Resource resource = new Resource(
+            Resource resource = new FileResource(
                     cssFile.getName(),
-                    content,
+                    cssFile,
                     cssFile.getName(),
                     MediatypeService.CSS,
                     StandardCharsets.UTF_8.name()
@@ -379,14 +379,13 @@ public class AozoraEpubConverter {
         if (files == null) return;
 
         for (File imgFile : files) {
-            byte[] content = Files.readAllBytes(imgFile.toPath());
             nl.siegmann.epublib.domain.MediaType mediaType = MediatypeService.determineMediaType(imgFile.getName());
             if (mediaType == null) {
                 mediaType = MediatypeService.PNG;
             }
-            Resource resource = new Resource(
+            Resource resource = new FileResource(
                     imgFile.getName(),
-                    content,
+                    imgFile,
                     imgFile.getName(),
                     mediaType,
                     null

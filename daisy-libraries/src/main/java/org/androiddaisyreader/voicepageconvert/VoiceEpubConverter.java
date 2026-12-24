@@ -1,6 +1,7 @@
 package org.androiddaisyreader.voicepageconvert;
 
 import nl.siegmann.epublib.domain.Book;
+import nl.siegmann.epublib.domain.FileResource;
 import nl.siegmann.epublib.domain.Metadata;
 import nl.siegmann.epublib.domain.Resource;
 import nl.siegmann.epublib.domain.SpineReference;
@@ -15,7 +16,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.List;
 import java.util.Locale;
 
@@ -69,9 +69,8 @@ public class VoiceEpubConverter {
             String audioHref = String.format(Locale.ROOT, "audio/audio_%04d.mp3", index);
 
             // 音声リソース
-            book.getResources().add(new Resource("audio_" + index,
-                    Files.readAllBytes(item.file.toPath()), audioHref,
-                    MediatypeService.MP3, null));
+            book.getResources().add(new FileResource("audio_" + index,
+                    item.file, audioHref, MediatypeService.MP3, null));
 
             // 章XHTML
             String xhtmlContent = buildChapterXhtml(item.title, spanId);

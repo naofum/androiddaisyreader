@@ -1,5 +1,6 @@
 package org.androiddaisyreader.machiiroconvert.converter;
 
+import java.io.File;
 import java.util.List;
 
 /**
@@ -13,7 +14,7 @@ public class Page {
     private final List<Integer> ids;
     private final List<String> texts;
     private final String imageHref;
-    private final byte[] imageData;
+    private final File imageFile;
 
     /**
      * @param pageNo    ページ番号
@@ -21,15 +22,15 @@ public class Page {
      * @param ids       id一覧（上から下・左から右の順）
      * @param texts     テキストブロック一覧（上から下・左から右の順）
      * @param imageHref ページ画像のhref（画像が無い場合はnull）
-     * @param imageData ページ画像のバイナリ（画像が無い場合はnull）
+     * @param imageFile ページ画像ファイル（画像が無い場合はnull）
      */
-    public Page(int pageNo, String title, List<Integer> ids, List<String> texts, String imageHref, byte[] imageData) {
+    public Page(int pageNo, String title, List<Integer> ids, List<String> texts, String imageHref, File imageFile) {
         this.pageNo = pageNo;
         this.title = title;
         this.ids = ids;
         this.texts = texts;
         this.imageHref = imageHref;
-        this.imageData = imageData;
+        this.imageFile = imageFile;
     }
 
     public int getPageNo() {
@@ -52,7 +53,7 @@ public class Page {
         return imageHref;
     }
 
-    public byte[] getImageData() {
-        return imageData;
+    public File getImageFile() {
+        return imageFile;
     }
 }

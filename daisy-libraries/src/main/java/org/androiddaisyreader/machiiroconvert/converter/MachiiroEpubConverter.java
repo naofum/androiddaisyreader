@@ -90,7 +90,7 @@ public class MachiiroEpubConverter {
             String title = deriveTitle(texts, pageNo);
             pages.add(new Page(pageNo, title, ids, texts,
                     image != null ? image.getHref() : null,
-                    image != null ? image.getData() : null));
+                    image != null ? image.getFile() : null));
         }
         return pages;
     }

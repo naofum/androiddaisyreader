@@ -1,25 +1,26 @@
 package org.androiddaisyreader.machiiroconvert.converter;
 
+import java.io.File;
 import java.util.Locale;
 
 /**
  * 広報誌の1ページ分の画像データ。
- * htmlUrlで取得したHTMLに埋め込まれた data:image のバイナリデータを保持する。
+ * htmlUrlで取得したHTMLに埋め込まれた data:image をデコードして保存したファイルを保持する。
  */
 public class PageImage {
 
     private final int pageNo;
-    private final byte[] data;
+    private final File file;
     private final String extension;
 
     /**
      * @param pageNo    ページ番号
-     * @param data      画像のバイナリデータ
+     * @param file      画像を保存した一時ファイル
      * @param extension 拡張子（例: "png", "jpg"）
      */
-    public PageImage(int pageNo, byte[] data, String extension) {
+    public PageImage(int pageNo, File file, String extension) {
         this.pageNo = pageNo;
-        this.data = data;
+        this.file = file;
         this.extension = extension;
     }
 
@@ -27,8 +28,8 @@ public class PageImage {
         return pageNo;
     }
 
-    public byte[] getData() {
-        return data;
+    public File getFile() {
+        return file;
     }
 
     public String getExtension() {

@@ -2,6 +2,7 @@ package org.androiddaisyreader.machiiroconvert.converter;
 
 import nl.siegmann.epublib.domain.Author;
 import nl.siegmann.epublib.domain.Book;
+import nl.siegmann.epublib.domain.FileResource;
 import nl.siegmann.epublib.domain.Identifier;
 import nl.siegmann.epublib.domain.MediaType;
 import nl.siegmann.epublib.domain.Metadata;
@@ -115,15 +116,16 @@ public class EpubAssembler {
     private Map<Integer, Resource> addImageResources(Book book, List<Page> pages) {
         Map<Integer, Resource> imageResources = new LinkedHashMap<>();
         for (Page page : pages) {
-            if (page.getImageData() == null || page.getImageHref() == null) {
+            File imageFile = page.getImageFile();
+            if (imageFile == null || !imageFile.isFile() || page.getImageHref() == null) {
                 continue;
             }
             MediaType mediaType = MediatypeService.determineMediaType(page.getImageHref());
             if (mediaType == null) {
                 mediaType = MediatypeService.PNG;
             }
-            Resource resource = new Resource("image_" + page.getPageNo(),
-                    page.getImageData(), page.getImageHref(), mediaType, null);
+            Resource resource = new FileResource("image_" + page.getPageNo(),
+                    imageFile, page.getImageHref(), mediaType, null);
             book.getResources().add(resource);
             imageResources.put(page.getPageNo(), resource);
         }

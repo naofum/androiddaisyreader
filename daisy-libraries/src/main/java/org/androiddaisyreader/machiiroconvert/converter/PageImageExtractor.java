@@ -5,7 +5,11 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 
-import java.nio.charset.StandardCharsets;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
@@ -25,15 +29,24 @@ import java.util.Locale;
 public class PageImageExtractor {
 
     /**
-     * HTMLを解析して、ページごとの画像を抽出する。ページ番号順にソートして返す。
+     * HTMLを解析して、ページごとの画像を一時ファイルへ書き出す。
+     * ページ番号順にソートして返す。
      *
-     * @param html htmlUrlのレスポンス（HTML）
+     * @param html      htmlUrlのレスポンス（HTML）
+     * @param outputDir 画像ファイルの出力先ディレクトリ
      * @return 抽出したPageImageのリスト
+     * @throws IOException 画像ファイルの書き出しに失敗した場合
      */
-    public List<PageImage> extract(String html) {
+    public List<PageImage> extract(String html, File outputDir) throws IOException {
         List<PageImage> images = new ArrayList<>();
         if (html == null) {
             return images;
+        }
+        if (outputDir == null) {
+            throw new IOException("ページ画像の出力先がnullです");
+        }
+        if (!outputDir.exists() && !outputDir.mkdirs()) {
+            throw new IOException("ページ画像の出力ディレクトリを作成できません: " + outputDir);
         }
 
         Document doc = Jsoup.parse(html);
@@ -49,7 +62,10 @@ public class PageImageExtractor {
             if (img == null) {
                 continue;
             }
-            PageImage image = parseDataUri(pageNo, img.attr("src"));
+            String src = img.attr("src");
+            PageImage image = parseDataUri(pageNo, src, outputDir);
+            // DOM内の巨大なdata URI参照を早めに解放する
+            img.removeAttr("src");
             if (image != null) {
                 images.add(image);
             }
@@ -60,9 +76,9 @@ public class PageImageExtractor {
     }
 
     /**
-     * data:image/... 形式のURIからPageImageを構築する。
+     * data:image/... 形式のURIからPageImageを構築し、画像ファイルへ書き出す。
      */
-    private PageImage parseDataUri(int pageNo, String src) {
+    private PageImage parseDataUri(int pageNo, String src, File outputDir) throws IOException {
         if (src == null || !src.startsWith("data:")) {
             return null;
         }
@@ -90,15 +106,27 @@ public class PageImageExtractor {
             return null;
         }
 
-        byte[] data;
-        try {
-            data = isBase64
-                    ? Base64.getDecoder().decode(payload)
-                    : payload.getBytes(StandardCharsets.ISO_8859_1);
+        File outFile = new File(outputDir,
+                String.format(Locale.ROOT, "page_%04d.%s", pageNo, extension));
+        try (InputStream in = isBase64
+                ? Base64.getDecoder().wrap(new ByteArrayInputStream(
+                        payload.getBytes(java.nio.charset.StandardCharsets.US_ASCII)))
+                : new ByteArrayInputStream(
+                        payload.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+             FileOutputStream out = new FileOutputStream(outFile)) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) >= 0) {
+                out.write(buffer, 0, read);
+            }
         } catch (IllegalArgumentException e) {
+            outFile.delete();
             return null;
+        } catch (IOException e) {
+            outFile.delete();
+            throw e;
         }
-        return new PageImage(pageNo, data, extension);
+        return new PageImage(pageNo, outFile, extension);
     }
 
     private String extensionFromMime(String mimeType) {

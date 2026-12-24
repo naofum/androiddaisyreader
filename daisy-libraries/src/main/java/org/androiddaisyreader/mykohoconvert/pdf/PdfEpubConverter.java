@@ -1,6 +1,7 @@
 package org.androiddaisyreader.mykohoconvert.pdf;
 
 import nl.siegmann.epublib.domain.Book;
+import nl.siegmann.epublib.domain.FileResource;
 import nl.siegmann.epublib.domain.Metadata;
 import nl.siegmann.epublib.domain.Resource;
 import nl.siegmann.epublib.domain.SpineReference;
@@ -14,7 +15,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,14 +39,14 @@ public class PdfEpubConverter {
      * テキストブロック・ページ画像・MP3からEPUBファイルを生成する。
      *
      * @param blocks     テキストブロック一覧（時刻設定済み）
-     * @param pageImages ページ画像（ページ番号→JPEGバイト列）。無い場合は null
+     * @param pageImages ページ画像（ページ番号→JPEGファイル）。無い場合は null
      * @param mp3File    MP3ファイル
      * @param title      書籍タイトル
      * @param outputFile 出力EPUBファイル
      * @return 生成されたEPUBファイル
      * @throws IOException 入出力エラー時
      */
-    public File convert(List<TextBlock> blocks, Map<Integer, byte[]> pageImages, File mp3File,
+    public File convert(List<TextBlock> blocks, Map<Integer, File> pageImages, File mp3File,
                         String title, File outputFile) throws IOException {
         // ページごとにブロックをまとめる（短すぎる断片は除外）
         Map<Integer, List<TextBlock>> byPage = new LinkedHashMap<>();
@@ -62,12 +62,21 @@ public class PdfEpubConverter {
         md.addTitle(title != null && !title.isEmpty() ? title : "広報");
         md.setLanguage("ja");
 
-        byte[] audio = Files.readAllBytes(mp3File.toPath());
-        book.getResources().add(new Resource("audio", audio, AUDIO_HREF, MediatypeService.MP3, null));
+        if (mp3File == null || !mp3File.isFile()) {
+            throw new IOException("MP3ファイルが見つかりません: " + mp3File);
+        }
+        book.getResources().add(new FileResource("audio", mp3File,
+                AUDIO_HREF, MediatypeService.MP3, null));
 
         // ページ画像リソース
-        for (Map.Entry<Integer, byte[]> image : (pageImages != null ? pageImages : new LinkedHashMap<Integer, byte[]>()).entrySet()) {
-            book.getResources().add(new Resource("img_p" + image.getKey(), image.getValue(),
+        Map<Integer, File> images = pageImages != null
+                ? pageImages : new LinkedHashMap<Integer, File>();
+        for (Map.Entry<Integer, File> image : images.entrySet()) {
+            File imageFile = image.getValue();
+            if (imageFile == null || !imageFile.isFile()) {
+                continue;
+            }
+            book.getResources().add(new FileResource("img_p" + image.getKey(), imageFile,
                     String.format(Locale.ROOT, "images/page_%04d.jpg", image.getKey()),
                     MediatypeService.JPG, null));
         }
@@ -81,7 +90,8 @@ public class PdfEpubConverter {
             String xhtmlId = String.format(Locale.ROOT, "chapter_%04d", page);
             String smilHref = String.format(Locale.ROOT, "smil/chapter_%04d.smil", page);
             String smilId = String.format(Locale.ROOT, "smil_%04d", page);
-            String imageHref = (pageImages != null && pageImages.containsKey(page))
+            File pageImageFile = pageImages != null ? pageImages.get(page) : null;
+            String imageHref = (pageImageFile != null && pageImageFile.isFile())
                     ? String.format(Locale.ROOT, "images/page_%04d.jpg", page) : null;
 
             List<Span> spans = new ArrayList<>();
