@@ -32,6 +32,7 @@ import com.github.library.dodp.model.Resources;
 import com.github.naofum.androiddaisyreader.R;
 
 import org.androiddaisyreader.base.DaisyEbookReaderBaseActivity;
+import org.androiddaisyreader.download.DownloadRetry;
 import org.androiddaisyreader.help.DaisyReaderHelpDetailActivity;
 import org.androiddaisyreader.help.HelpContent;
 import org.androiddaisyreader.model.DaisyBookInfo;
@@ -999,15 +1000,25 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
                 }
                 postDownloadProgress(index, count,
                         overallPercent(bytesMode, base, 0, 0, plannedTotal, index, count));
-                java.nio.file.Path result = downloader.download(resource, dest.toPath(), true,
-                        new com.github.library.dodp.download.DownloadProgressListener() {
-                            @Override
-                            public void onProgress(long downloadedBytes, long totalBytes) {
-                                postDownloadProgress(index, count, overallPercent(
-                                        bytesMode, base, downloadedBytes, totalBytes,
-                                        plannedTotal, index, count));
+                String safeLabel = org.androiddaisyreader.utils.LogFile.sanitizeUrl(resource.getUri());
+                java.nio.file.Path result = DownloadRetry.execute(
+                        safeLabel,
+                        () -> {
+                            try {
+                                return downloader.download(resource, dest.toPath(), true,
+                                        new com.github.library.dodp.download.DownloadProgressListener() {
+                                            @Override
+                                            public void onProgress(long downloadedBytes, long totalBytes) {
+                                                postDownloadProgress(index, count, overallPercent(
+                                                        bytesMode, base, downloadedBytes, totalBytes,
+                                                        plannedTotal, index, count));
+                                            }
+                                        });
+                            } catch (java.io.IOException e) {
+                                throw classifyHttpStatus(e);
                             }
-                        });
+                        },
+                        downloadCancelled::get);
                 if (result == null || !result.toFile().exists()) {
                     throw new java.io.IOException("Failed to download resource: "
                             + org.androiddaisyreader.utils.LogFile.sanitizeUrl(resource.getUri()));
@@ -1031,6 +1042,23 @@ public class DaisyReaderSapieDodpActivity extends DaisyEbookReaderBaseActivity {
         } finally {
             currentDownloader = null;
         }
+    }
+
+    /** ContentDownloaderがHTTPステータスをIOExceptionで返した場合、再試行可否を判定できる形にする。 */
+    private static java.io.IOException classifyHttpStatus(java.io.IOException e) {
+        String message = e.getMessage();
+        if (message == null) {
+            return e;
+        }
+        java.util.regex.Matcher matcher =
+                java.util.regex.Pattern.compile("HTTP status (\\d{3})").matcher(message);
+        if (matcher.find()) {
+            int status = Integer.parseInt(matcher.group(1));
+            DownloadRetry.HttpStatusException mapped =
+                    new DownloadRetry.HttpStatusException(status, message);
+            return mapped.isRetryable() ? e : mapped;
+        }
+        return e;
     }
 
     /** キャンセル済みならダウンロード処理を中断する。 */

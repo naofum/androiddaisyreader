@@ -7,6 +7,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import org.androiddaisyreader.download.DownloadRetry;
 import org.androiddaisyreader.machiiroconvert.converter.MagazineJsonParser;
 import org.androiddaisyreader.machiiroconvert.converter.MachiiroEpubConverter;
 import org.androiddaisyreader.machiiroconvert.converter.PageImage;
@@ -425,13 +426,23 @@ public class MachiiroClient implements Closeable {
      * 指定URLへGETリクエストを送信し、レスポンスボディを文字列として返す。
      */
     private String get(String url) throws IOException {
+        int query = url != null ? url.indexOf('?') : -1;
+        String label = query >= 0 ? url.substring(0, query) : (url != null ? url : "machiiro");
+        return DownloadRetry.execute(label, () -> getOnce(url), DownloadRetry.NEVER_CANCELLED);
+    }
+
+    private String getOnce(String url) throws IOException {
         Request request = new Request.Builder().url(url).get().build();
         try (Response response = httpClient.newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                throw new IOException("HTTP " + response.code() + ": " + url);
+                throw new DownloadRetry.HttpStatusException(response.code(),
+                        "HTTP " + response.code());
             }
             ResponseBody body = response.body();
-            return body != null ? body.string() : "";
+            if (body == null) {
+                throw new IOException("レスポンスボディがありません");
+            }
+            return body.string();
         }
     }
 }

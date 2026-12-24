@@ -11,6 +11,7 @@ import org.androiddaisyreader.mykohoconvert.pdf.PdfEpubConverter;
 import org.androiddaisyreader.mykohoconvert.pdf.PdfPageRenderer;
 import org.androiddaisyreader.mykohoconvert.pdf.TextAudioAligner;
 import org.androiddaisyreader.mykohoconvert.pdf.TextBlock;
+import org.androiddaisyreader.download.DownloadRetry;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -386,25 +387,7 @@ public class MyKohoClient implements Closeable {
             outputDir.mkdirs();
         }
         File pdfFile = new File(outputDir, fileName);
-
-        Request request = new Request.Builder().url(pdfUrl).get().build();
-        try (Response response = httpClient.newCall(request).execute()) {
-            if (!response.isSuccessful()) {
-                throw new IOException("PDF download failed: HTTP " + response.code());
-            }
-            ResponseBody body = response.body();
-            if (body == null) {
-                throw new IOException("Empty response body for PDF: " + pdfUrl);
-            }
-            try (InputStream in = body.byteStream();
-                 FileOutputStream out = new FileOutputStream(pdfFile)) {
-                byte[] buffer = new byte[8192];
-                int bytesRead;
-                while ((bytesRead = in.read(buffer)) != -1) {
-                    out.write(buffer, 0, bytesRead);
-                }
-            }
-        }
+        downloadFileWithRetry(pdfUrl, pdfFile);
 
         return pdfFile;
     }
@@ -476,9 +459,9 @@ public class MyKohoClient implements Closeable {
         }
         File pdfFile = new File(outputDir, myKohoCode + ".pdf");
         File mp3File = new File(outputDir, myKohoCode + ".mp3");
-        downloadFile(pdfUrl, pdfFile);
+        downloadFileWithRetry(pdfUrl, pdfFile);
         sleep();
-        downloadFile(audioUrl, mp3File);
+        downloadFileWithRetry(audioUrl, mp3File);
 
         // 4. PDFからテキストブロックを抽出
         List<TextBlock> blocks = PdfBlockExtractor.extract(pdfFile);
@@ -544,6 +527,13 @@ public class MyKohoClient implements Closeable {
         return title != null && !title.trim().isEmpty() ? title.trim() : null;
     }
 
+    private void downloadFileWithRetry(String url, File destFile) throws IOException {
+        DownloadRetry.execute(destFile.getName(), () -> {
+            downloadFile(url, destFile);
+            return null;
+        }, DownloadRetry.NEVER_CANCELLED);
+    }
+
     /**
      * 指定URLのファイルをダウンロードして保存する。
      */
@@ -551,20 +541,31 @@ public class MyKohoClient implements Closeable {
         Request request = new Request.Builder().url(url).get().build();
         try (Response response = httpClient.newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                throw new IOException("Download failed: " + url + " HTTP " + response.code());
+                throw new DownloadRetry.HttpStatusException(response.code(),
+                        "Download failed: HTTP " + response.code() + " (" + destFile.getName() + ")");
             }
             ResponseBody body = response.body();
             if (body == null) {
-                throw new IOException("Empty response body: " + url);
+                throw new IOException("Empty response body: " + destFile.getName());
             }
+            long contentLength = body.contentLength();
+            long downloadedBytes = 0;
             try (InputStream in = body.byteStream();
                  FileOutputStream out = new FileOutputStream(destFile)) {
                 byte[] buffer = new byte[8192];
                 int bytesRead;
                 while ((bytesRead = in.read(buffer)) != -1) {
                     out.write(buffer, 0, bytesRead);
+                    downloadedBytes += bytesRead;
                 }
             }
+            if (contentLength >= 0 && downloadedBytes != contentLength) {
+                throw new IOException("Incomplete download: " + destFile.getName()
+                        + " (" + downloadedBytes + "/" + contentLength + " bytes)");
+            }
+        } catch (IOException e) {
+            destFile.delete();
+            throw e;
         }
     }
 

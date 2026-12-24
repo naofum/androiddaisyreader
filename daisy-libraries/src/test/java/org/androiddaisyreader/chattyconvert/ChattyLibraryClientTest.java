@@ -1,5 +1,6 @@
 package org.androiddaisyreader.chattyconvert;
 
+import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import org.androiddaisyreader.chattyconvert.exception.ChattyLibraryException;
 import org.androiddaisyreader.chattyconvert.model.Book;
@@ -340,6 +341,44 @@ class ChattyLibraryClientTest {
         } catch (Exception e) {
             fail(e);
         }
+    }
+
+    @Test
+    void testDownloadFileWithRetry_retries503AndSucceeds(@TempDir java.nio.file.Path tempDir) throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(503));
+        server.enqueue(new MockResponse().setBody("mp3-data"));
+        java.lang.reflect.Method method = ChattyLibraryClient.class.getDeclaredMethod(
+                "downloadFileWithRetry", String.class, String.class, File.class, String.class,
+                int.class, int.class, org.androiddaisyreader.download.DownloadProgressListener.class);
+        method.setAccessible(true);
+        String baseUrl = server.url("/book/").toString();
+        String fileUrl = server.url("/book/sounds/a.mp3").toString();
+
+        method.invoke(client, fileUrl, baseUrl, tempDir.toFile(), null, 1, 1, null);
+
+        File downloaded = new File(tempDir.toFile(), "sounds/a.mp3");
+        assertTrue(downloaded.isFile());
+        assertEquals("mp3-data", new String(java.nio.file.Files.readAllBytes(downloaded.toPath()),
+                java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(2, server.getRequestCount());
+    }
+
+    @Test
+    void testDownloadFileWithRetry_failsOn404(@TempDir java.nio.file.Path tempDir) throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(404));
+        java.lang.reflect.Method method = ChattyLibraryClient.class.getDeclaredMethod(
+                "downloadFileWithRetry", String.class, String.class, File.class, String.class,
+                int.class, int.class, org.androiddaisyreader.download.DownloadProgressListener.class);
+        method.setAccessible(true);
+        String baseUrl = server.url("/book/").toString();
+        String fileUrl = server.url("/book/sounds/missing.mp3").toString();
+
+        Exception error = assertThrows(Exception.class,
+                () -> method.invoke(client, fileUrl, baseUrl, tempDir.toFile(), null, 1, 1, null));
+
+        assertTrue(error.getCause() instanceof IOException);
+        assertEquals(1, server.getRequestCount());
+        assertFalse(new File(tempDir.toFile(), "sounds/missing.mp3").exists());
     }
 
     @Test

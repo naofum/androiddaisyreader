@@ -10,6 +10,7 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 import org.androiddaisyreader.chattyconvert.exception.ChattyLibraryException;
 import org.androiddaisyreader.download.DownloadProgressListener;
+import org.androiddaisyreader.download.DownloadRetry;
 import org.androiddaisyreader.chattyconvert.model.Book;
 import org.androiddaisyreader.chattyconvert.model.BookDetail;
 import org.androiddaisyreader.chattyconvert.model.MyBoxBook;
@@ -46,6 +47,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -817,24 +819,11 @@ public class ChattyLibraryClient implements Closeable {
             String readUuid = java.util.UUID.randomUUID().toString();
             String readUrlWithUuid = entry.readUrl + "?read=" + readUuid;
             logger.info("図書コンテンツをダウンロードします: {}", readUrlWithUuid);
-            Request readRequest = new Request.Builder()
-                    .url(readUrlWithUuid)
-                    .get()
-                    .build();
-            String contentHtml;
-            String contentBaseUrl;
-            try (Response response = httpClient.newCall(readRequest).execute()) {
-                if (!response.isSuccessful()) {
-                    throw new ChattyLibraryException(
-                            "図書コンテンツの取得に失敗しました: HTTP " + response.code());
-                }
-                ResponseBody body = response.body();
-                contentHtml = body != null ? body.string() : "";
-                // リダイレクト後の最終URLをリソース取得の基準ディレクトリにする
-                HttpUrl finalUrl = response.request().url();
-                HttpUrl baseUrl = finalUrl.resolve(".");
-                contentBaseUrl = baseUrl != null ? baseUrl.toString() : finalUrl.toString();
-            }
+            MainHtmlResult mainHtml = DownloadRetry.execute("index.html",
+                    () -> fetchMainHtml(readUrlWithUuid),
+                    this::isDownloadCancelled);
+            String contentHtml = mainHtml.html;
+            String contentBaseUrl = mainHtml.baseUrl;
             checkDownloadCancelled();
 
             // メインHTMLを保存
@@ -877,6 +866,42 @@ public class ChattyLibraryClient implements Closeable {
             throw new ChattyLibraryException("ダウンロード中にエラーが発生しました", e);
         } finally {
             deleteDirectory(tempDir);
+        }
+    }
+
+    private static final class MainHtmlResult {
+        final String html;
+        final String baseUrl;
+
+        MainHtmlResult(String html, String baseUrl) {
+            this.html = html;
+            this.baseUrl = baseUrl;
+        }
+    }
+
+    private MainHtmlResult fetchMainHtml(String readUrlWithUuid) throws IOException {
+        if (isDownloadCancelled()) {
+            throw new IOException("Download cancelled");
+        }
+        Request readRequest = new Request.Builder()
+                .url(readUrlWithUuid)
+                .get()
+                .build();
+        try (Response response = httpClient.newCall(readRequest).execute()) {
+            if (!response.isSuccessful()) {
+                throw new DownloadRetry.HttpStatusException(response.code(),
+                        "図書コンテンツの取得に失敗しました: HTTP " + response.code());
+            }
+            ResponseBody body = response.body();
+            if (body == null) {
+                throw new IOException("図書コンテンツのレスポンスが空です");
+            }
+            String html = body.string();
+            // リダイレクト後の最終URLをリソース取得の基準ディレクトリにする
+            HttpUrl finalUrl = response.request().url();
+            HttpUrl baseUrl = finalUrl.resolve(".");
+            String contentBaseUrl = baseUrl != null ? baseUrl.toString() : finalUrl.toString();
+            return new MainHtmlResult(html, contentBaseUrl);
         }
     }
 
@@ -950,10 +975,11 @@ public class ChattyLibraryClient implements Closeable {
         for (Element el : doc.select("script[src]")) {
             urls.add(el.absUrl("src"));
         }
-        // <a href="...">
+        // <a href="..."> のうち音声などのメディアファイルのみ対象にする
+        // （外部ページへの通常リンクはEPUBに含めないためダウンロード対象外）
         for (Element el : doc.select("a[href]")) {
             String href = el.absUrl("href");
-            if (!href.isEmpty() && !href.startsWith("javascript:") && !href.startsWith("#")) {
+            if (isMediaFileUrl(href)) {
                 urls.add(href);
             }
         }
@@ -984,16 +1010,20 @@ public class ChattyLibraryClient implements Closeable {
                 throw new IOException("Download cancelled");
             }
             fileIndex++;
-            try {
-                downloadFile(resourceUrl, baseUrl, outputDir, refererUrl,
-                        fileIndex, fileCount, listener);
-            } catch (IOException e) {
-                if (isDownloadCancelled()) {
-                    throw e;
-                }
-                logger.warn("リソースのダウンロードに失敗しました: {} - {}", resourceUrl, e.getMessage());
-            }
+            downloadFileWithRetry(resourceUrl, baseUrl, outputDir, refererUrl,
+                    fileIndex, fileCount, listener);
         }
+    }
+
+    private void downloadFileWithRetry(String url, String baseUrl, File outputDir,
+                                       String refererUrl, int fileIndex, int fileCount,
+                                       DownloadProgressListener listener) throws IOException {
+        String label = extractRelativePath(url, baseUrl);
+        DownloadRetry.execute(label, () -> {
+            downloadFile(url, baseUrl, outputDir, refererUrl,
+                    fileIndex, fileCount, listener);
+            return null;
+        }, this::isDownloadCancelled);
     }
 
     /**
@@ -1011,8 +1041,7 @@ public class ChattyLibraryClient implements Closeable {
         }
         File smilFile = new File(tempDir, "scripts/smil.js");
         if (!smilFile.exists()) {
-            logger.warn("smil.jsが見つからないため音声ファイルを取得しません: {}", smilFile.getAbsolutePath());
-            return;
+            throw new IOException("scripts/smil.js が見つかりません");
         }
         String smilContent = new String(Files.readAllBytes(smilFile.toPath()), StandardCharsets.UTF_8);
         Set<String> audioSrcs = extractAudioSrcs(smilContent);
@@ -1035,15 +1064,8 @@ public class ChattyLibraryClient implements Closeable {
                 throw new IOException("Download cancelled");
             }
             fileIndex++;
-            try {
-                downloadFile(resolved, baseUrl, tempDir, refererUrl,
-                        fileIndex, fileCount, listener);
-            } catch (IOException e) {
-                if (isDownloadCancelled()) {
-                    throw e;
-                }
-                logger.warn("音声ファイルのダウンロードに失敗しました: {} - {}", resolved, e.getMessage());
-            }
+            downloadFileWithRetry(resolved, baseUrl, tempDir, refererUrl,
+                    fileIndex, fileCount, listener);
         }
     }
 
@@ -1090,6 +1112,7 @@ public class ChattyLibraryClient implements Closeable {
         if (isDownloadCancelled()) {
             throw new IOException("Download cancelled");
         }
+        String relativePath = extractRelativePath(url, baseUrl);
         Request.Builder requestBuilder = new Request.Builder().url(url).get();
         if (refererUrl != null && !refererUrl.isEmpty()) {
             requestBuilder.addHeader("Referer", refererUrl);
@@ -1097,16 +1120,15 @@ public class ChattyLibraryClient implements Closeable {
         Request request = requestBuilder.build();
         try (Response response = httpClient.newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                logger.warn("ダウンロード失敗: {} HTTP {}", url, response.code());
-                return;
+                throw new DownloadRetry.HttpStatusException(response.code(),
+                        "リソースのダウンロードに失敗しました: HTTP " + response.code()
+                                + " (" + relativePath + ")");
             }
             ResponseBody body = response.body();
             if (body == null) {
-                return;
+                throw new IOException("リソースのレスポンスが空です: " + relativePath);
             }
 
-            // ベースURLからの相対パスを算出
-            String relativePath = extractRelativePath(url, baseUrl);
             File outFile = new File(outputDir, relativePath);
 
             // サブディレクトリがある場合は作成
@@ -1132,7 +1154,46 @@ public class ChattyLibraryClient implements Closeable {
                             downloadedBytes, totalBytes);
                 }
             }
+            if (totalBytes >= 0 && downloadedBytes != totalBytes) {
+                throw new IOException("ダウンロードが途中で終了しました: " + relativePath
+                        + " (" + downloadedBytes + "/" + totalBytes + " bytes)");
+            }
             logger.debug("ダウンロード完了: {}", relativePath);
+        }
+    }
+
+    private static boolean isMediaFileUrl(String url) {
+        if (url == null || url.isEmpty()) {
+            return false;
+        }
+        HttpUrl parsed = HttpUrl.parse(url);
+        if (parsed == null) {
+            return false;
+        }
+        List<String> segments = parsed.pathSegments();
+        if (segments.isEmpty()) {
+            return false;
+        }
+        String last = segments.get(segments.size() - 1).toLowerCase(Locale.ROOT);
+        int dot = last.lastIndexOf('.');
+        if (dot < 0 || dot == last.length() - 1) {
+            return false;
+        }
+        String ext = last.substring(dot + 1);
+        switch (ext) {
+            case "mp3":
+            case "m4a":
+            case "m4b":
+            case "wav":
+            case "ogg":
+            case "oga":
+            case "opus":
+            case "aac":
+            case "flac":
+            case "wma":
+                return true;
+            default:
+                return false;
         }
     }
 

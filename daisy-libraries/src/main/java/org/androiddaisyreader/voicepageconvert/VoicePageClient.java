@@ -4,6 +4,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import org.androiddaisyreader.download.DownloadRetry;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -231,23 +232,41 @@ public class VoicePageClient implements Closeable {
     }
 
     private void downloadFile(String url, File destFile) throws IOException {
+        DownloadRetry.execute(destFile.getName(), () -> {
+            downloadFileOnce(url, destFile);
+            return null;
+        }, DownloadRetry.NEVER_CANCELLED);
+    }
+
+    private void downloadFileOnce(String url, File destFile) throws IOException {
         Request request = new Request.Builder().url(url).get().build();
         try (Response response = httpClient.newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                throw new IOException("HTTP " + response.code() + ": " + url);
+                throw new DownloadRetry.HttpStatusException(response.code(),
+                        "Download failed: HTTP " + response.code() + " (" + destFile.getName() + ")");
             }
             ResponseBody body = response.body();
             if (body == null) {
-                throw new IOException("空のレスポンス: " + url);
+                throw new IOException("Empty response body: " + destFile.getName());
             }
+            long contentLength = body.contentLength();
+            long downloadedBytes = 0;
             try (InputStream in = body.byteStream();
                  FileOutputStream out = new FileOutputStream(destFile)) {
                 byte[] buffer = new byte[8192];
-                int read;
-                while ((read = in.read(buffer)) != -1) {
-                    out.write(buffer, 0, read);
+                int bytesRead;
+                while ((bytesRead = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, bytesRead);
+                    downloadedBytes += bytesRead;
                 }
             }
+            if (contentLength >= 0 && downloadedBytes != contentLength) {
+                throw new IOException("Incomplete download: " + destFile.getName()
+                        + " (" + downloadedBytes + "/" + contentLength + " bytes)");
+            }
+        } catch (IOException e) {
+            destFile.delete();
+            throw e;
         }
     }
 

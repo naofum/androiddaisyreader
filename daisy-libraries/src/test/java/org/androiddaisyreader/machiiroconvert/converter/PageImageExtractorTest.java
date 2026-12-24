@@ -3,6 +3,7 @@ package org.androiddaisyreader.machiiroconvert.converter;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.androiddaisyreader.machiiroconvert.model.Magazine;
@@ -72,5 +73,15 @@ class PageImageExtractorTest {
                 assertArrayEquals(pageData, in.readAllBytes());
             }
         }
+    }
+
+    @Test
+    void extract_failsOnInvalidPageImageData() throws Exception {
+        String html = "<html><body><div class=\"page\" data-page=\"1\">"
+                + "<img src=\"data:image/png;base64,%%%invalid%%%\"></div></body></html>";
+        File imageDir = tempDir.resolve("invalid-images").toFile();
+
+        assertThrows(IOException.class,
+                () -> new PageImageExtractor().extract(html, imageDir));
     }
 }

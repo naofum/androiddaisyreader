@@ -23,6 +23,7 @@ import org.androiddaisyreader.aozoraconvert.AozoraClient;
 import org.androiddaisyreader.aozoraconvert.AozoraEpubConverter;
 import org.androiddaisyreader.chattyconvert.ChattyLibraryClient;
 import org.androiddaisyreader.download.DownloadProgressListener;
+import org.androiddaisyreader.download.DownloadRetry;
 import org.androiddaisyreader.machiiroconvert.MachiiroClient;
 import org.androiddaisyreader.machiiroconvert.model.Municipality;
 import org.androiddaisyreader.mykohoconvert.MyKohoClient;
@@ -693,9 +694,9 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
         final String bookAuthor = mDaisyBook.getAuthor();
 
         pagingExecutor.execute(() -> {
+            final java.io.File tempDir = new java.io.File(getCacheDir(), "aozora");
             try (AozoraClient client = new AozoraClient()) {
                 // 一時ディレクトリでダウンロード
-                java.io.File tempDir = new java.io.File(getCacheDir(), "aozora");
                 if (!tempDir.exists()) tempDir.mkdirs();
                 java.io.File bookDir = client.downloadBook(authorId, workId, tempDir);
 
@@ -742,6 +743,8 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
                     speakText(getString(R.string.error_cannot_dowload));
                     showErrorWithLogSend(R.string.error_cannot_dowload, e, extras);
                 });
+            } finally {
+                deleteDirectory(tempDir);
             }
         });
     }
@@ -845,9 +848,9 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
         final String bookAuthor = mDaisyBook.getAuthor();
 
         pagingExecutor.execute(() -> {
+            final java.io.File tempDir = new java.io.File(getCacheDir(), "mykoho");
             try (MyKohoClient client = new MyKohoClient()) {
                 // 一時ディレクトリでダウンロード＋EPUB生成
-                java.io.File tempDir = new java.io.File(getCacheDir(), "mykoho");
                 if (!tempDir.exists()) tempDir.mkdirs();
                 String safeTitle = bookTitle.replaceAll("[\\\\/:*?\"<>|]", "_");
                 String fileName = safeTitle + ".epub";
@@ -875,6 +878,9 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
                 showDownloadCompleteNotification(fileName, savedUri);
 
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
                     Toast.makeText(DaisyReaderDownloadBooks.this,
                             getString(R.string.message_download_complete), Toast.LENGTH_SHORT).show();
                     Intent downloaded = new Intent(DaisyReaderDownloadBooks.this,
@@ -887,9 +893,14 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
                 Map<String, String> extras = createDownloadErrorExtras("mykoho",
                         "lgCode=" + lgCode + ",myKohoCode=" + myKohoCode, 0, e);
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
                     speakText(getString(R.string.error_cannot_dowload));
                     showErrorWithLogSend(R.string.error_cannot_dowload, e, extras);
                 });
+            } finally {
+                deleteDirectory(tempDir);
             }
         });
     }
@@ -913,8 +924,8 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
         final String bookAuthor = mDaisyBook.getAuthor();
 
         pagingExecutor.execute(() -> {
+            final java.io.File tempDir = new java.io.File(getCacheDir(), "voicepage");
             try (VoicePageClient client = new VoicePageClient()) {
-                java.io.File tempDir = new java.io.File(getCacheDir(), "voicepage");
                 if (!tempDir.exists()) tempDir.mkdirs();
 
                 java.io.File epubFile = client.download(url, bookTitle, tempDir);
@@ -929,9 +940,14 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
                 org.androiddaisyreader.utils.LogFile.e("VoicePageDownload", "Download failed", e);
                 Map<String, String> extras = createDownloadErrorExtras("voicepage", url, 0, e);
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
                     speakText(getString(R.string.error_cannot_dowload));
                     showErrorWithLogSend(R.string.error_cannot_dowload, e, extras);
                 });
+            } finally {
+                deleteDirectory(tempDir);
             }
         });
     }
@@ -983,14 +999,9 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
                     String fileName = safeTitle + ext;
                     java.io.File downloadedFile = new java.io.File(tempDir, fileName);
 
-                    try (InputStream in = connection.getInputStream();
-                         java.io.FileOutputStream out = new java.io.FileOutputStream(downloadedFile)) {
-                        byte[] buffer = new byte[8192];
-                        int bytesRead;
-                        while ((bytesRead = in.read(buffer)) != -1) {
-                            out.write(buffer, 0, bytesRead);
-                        }
-                    }
+                    connection.disconnect();
+                    connection = null;
+                    downloadUrlToFile(finalUrl, downloadedFile);
 
                     saveAndRegisterDownloadedFile(downloadedFile, fileName, bookTitle, bookAuthor);
                     downloadedFile.delete();
@@ -1256,6 +1267,13 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
      * 指定URLのファイルをダウンロードしてローカルファイルに保存する。
      */
     private void downloadUrlToFile(String urlStr, java.io.File destFile) throws java.io.IOException {
+        DownloadRetry.execute(destFile.getName(), () -> {
+            downloadUrlToFileOnce(urlStr, destFile);
+            return null;
+        }, DownloadRetry.NEVER_CANCELLED);
+    }
+
+    private void downloadUrlToFileOnce(String urlStr, java.io.File destFile) throws java.io.IOException {
         HttpURLConnection conn = null;
         String sanitizedUrl = org.androiddaisyreader.utils.LogFile.sanitizeUrl(urlStr);
         try {
@@ -1280,18 +1298,27 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
                 extras.put("contentLength", String.valueOf(contentLength));
                 org.androiddaisyreader.utils.LogFile.logContext("downloadUrlToFile",
                         "HTTP error", extras);
-                throw new java.io.IOException("Download failed: HTTP " + responseCode
-                        + " url=" + sanitizedUrl);
+                throw new DownloadRetry.HttpStatusException(responseCode,
+                        "Download failed: HTTP " + responseCode + " url=" + sanitizedUrl);
             }
 
+            long downloadedBytes = 0;
             try (InputStream in = conn.getInputStream();
                  java.io.FileOutputStream out = new java.io.FileOutputStream(destFile)) {
                 byte[] buffer = new byte[8192];
                 int bytesRead;
                 while ((bytesRead = in.read(buffer)) != -1) {
                     out.write(buffer, 0, bytesRead);
+                    downloadedBytes += bytesRead;
                 }
             }
+            if (contentLength >= 0 && downloadedBytes != contentLength) {
+                throw new java.io.IOException("Incomplete download: " + destFile.getName()
+                        + " (" + downloadedBytes + "/" + contentLength + " bytes)");
+            }
+        } catch (java.io.IOException e) {
+            destFile.delete();
+            throw e;
         } finally {
             if (conn != null) {
                 conn.disconnect();

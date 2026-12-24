@@ -10,10 +10,12 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.androiddaisyreader.download.DownloadRetry;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -90,15 +92,21 @@ public final class ResourceDownloader {
 
         logger.info("ダウンロード対象リソース: {}件", urls.size());
         for (String resourceUrl : urls) {
-            if (resourceUrl.isEmpty()) {
+            if (resourceUrl == null || resourceUrl.isEmpty()) {
                 continue;
             }
-            try {
-                downloadFile(httpClient, resourceUrl, baseUrl, outputDir, refererUrl);
-            } catch (IOException e) {
-                logger.warn("リソースのダウンロードに失敗しました: {} - {}", resourceUrl, e.getMessage());
-            }
+            downloadFileWithRetry(httpClient, resourceUrl, baseUrl, outputDir, refererUrl);
         }
+    }
+
+    private static void downloadFileWithRetry(OkHttpClient httpClient, String url,
+                                              String baseUrl, File outputDir,
+                                              String refererUrl) throws IOException {
+        String label = extractRelativePath(url, baseUrl);
+        DownloadRetry.execute(label, () -> {
+            downloadFile(httpClient, url, baseUrl, outputDir, refererUrl);
+            return null;
+        }, DownloadRetry.NEVER_CANCELLED);
     }
 
     /**
@@ -114,6 +122,7 @@ public final class ResourceDownloader {
      */
     public static void downloadFile(OkHttpClient httpClient, String url, String baseUrl,
                                     File outputDir, String refererUrl) throws IOException {
+        String relativePath = extractRelativePath(url, baseUrl);
         Request.Builder requestBuilder = new Request.Builder().url(url).get();
         if (refererUrl != null && !refererUrl.isEmpty()) {
             requestBuilder.addHeader("Referer", refererUrl);
@@ -121,16 +130,15 @@ public final class ResourceDownloader {
         Request request = requestBuilder.build();
         try (Response response = httpClient.newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                logger.warn("ダウンロード失敗: {} HTTP {}", url, response.code());
-                return;
+                throw new DownloadRetry.HttpStatusException(response.code(),
+                        "リソースのダウンロードに失敗しました: HTTP " + response.code()
+                                + " (" + relativePath + ")");
             }
             ResponseBody body = response.body();
             if (body == null) {
-                return;
+                throw new IOException("リソースのレスポンスが空です: " + relativePath);
             }
 
-            // ベースURLからの相対パスを算出
-            String relativePath = extractRelativePath(url, baseUrl);
             File outFile = new File(outputDir, relativePath);
 
             // サブディレクトリがある場合は作成
@@ -139,12 +147,24 @@ public final class ResourceDownloader {
                 parent.mkdirs();
             }
 
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            long contentLength = body.contentLength();
+            long downloadedBytes = 0;
+            try (InputStream in = body.byteStream();
+                 FileOutputStream fos = new FileOutputStream(outFile)) {
                 byte[] buffer = new byte[8192];
                 int bytesRead;
-                while ((bytesRead = body.byteStream().read(buffer)) != -1) {
+                while ((bytesRead = in.read(buffer)) != -1) {
                     fos.write(buffer, 0, bytesRead);
+                    downloadedBytes += bytesRead;
                 }
+            } catch (IOException e) {
+                outFile.delete();
+                throw e;
+            }
+            if (contentLength >= 0 && downloadedBytes != contentLength) {
+                outFile.delete();
+                throw new IOException("ダウンロードが途中で終了しました: " + relativePath
+                        + " (" + downloadedBytes + "/" + contentLength + " bytes)");
             }
             logger.debug("ダウンロード完了: {}", relativePath);
         }

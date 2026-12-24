@@ -5,6 +5,7 @@ import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import org.androiddaisyreader.aozoraconvert.model.AozoraBook;
+import org.androiddaisyreader.download.DownloadRetry;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -332,7 +333,7 @@ public class AozoraClient implements Closeable {
         // 9. CSSリソースダウンロード
         for (String cssUrl : cssResources) {
             String cssFileName = cssUrl.substring(cssUrl.lastIndexOf('/') + 1);
-            downloadResource(cssUrl, new File(workDir, cssFileName));
+            downloadResourceWithRetry(cssUrl, new File(workDir, cssFileName));
             sleep();
         }
 
@@ -341,12 +342,8 @@ public class AozoraClient implements Closeable {
             String imgFileName = imgUrl.substring(imgUrl.lastIndexOf('/') + 1);
             File imgFile = new File(workDir, imgFileName);
             if (!imgFile.exists()) {
-                try {
-                    downloadResource(imgUrl, imgFile);
-                    sleep();
-                } catch (IOException e) {
-                    logger.warn("Failed to download image: {}", imgUrl);
-                }
+                downloadResourceWithRetry(imgUrl, imgFile);
+                sleep();
             }
         }
 
@@ -446,6 +443,14 @@ public class AozoraClient implements Closeable {
         return Charset.forName("Shift_JIS");
     }
 
+    private void downloadResourceWithRetry(String url, File outputFile) throws IOException {
+        DownloadRetry.execute(outputFile.getName(), () -> {
+            downloadResource(url, outputFile);
+            return null;
+        }, DownloadRetry.NEVER_CANCELLED,
+                DownloadRetry.DEFAULT_MAX_ATTEMPTS, 1000L);
+    }
+
     /**
      * リソースファイルをダウンロードして保存する。
      */
@@ -453,19 +458,33 @@ public class AozoraClient implements Closeable {
         Request request = new Request.Builder().url(url).build();
         try (Response response = httpClient.newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                throw new IOException("Failed to download resource: " + url + " HTTP " + response.code());
+                throw new DownloadRetry.HttpStatusException(response.code(),
+                        "Failed to download resource: HTTP " + response.code()
+                                + " (" + outputFile.getName() + ")");
             }
             ResponseBody body = response.body();
-            if (body == null) return;
+            if (body == null) {
+                throw new IOException("Empty response body: " + outputFile.getName());
+            }
 
+            long contentLength = body.contentLength();
+            long downloadedBytes = 0;
             try (InputStream is = body.byteStream();
                  FileOutputStream fos = new FileOutputStream(outputFile)) {
                 byte[] buffer = new byte[8192];
                 int bytesRead;
                 while ((bytesRead = is.read(buffer)) != -1) {
                     fos.write(buffer, 0, bytesRead);
+                    downloadedBytes += bytesRead;
                 }
             }
+            if (contentLength >= 0 && downloadedBytes != contentLength) {
+                throw new IOException("Incomplete download: " + outputFile.getName()
+                        + " (" + downloadedBytes + "/" + contentLength + " bytes)");
+            }
+        } catch (IOException e) {
+            outputFile.delete();
+            throw e;
         }
     }
 

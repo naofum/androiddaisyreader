@@ -10,6 +10,7 @@ import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import org.androiddaisyreader.download.DownloadProgressListener;
+import org.androiddaisyreader.download.DownloadRetry;
 import org.androiddaisyreader.sapieconvert.exception.SapieLibraryException;
 import org.androiddaisyreader.sapieconvert.model.Book;
 import org.androiddaisyreader.sapieconvert.model.SearchResult;
@@ -658,11 +659,82 @@ public class SapieLibraryClient implements Closeable {
         try {
             logger.info("ダウンロード開始: traceId={}, bookId={}, form={}",
                     traceId, downloadForm.get("S00224"), describeSelectedFields(downloadForm));
-            return submitDownloadForm(downloadForm, outputDir, 0, traceId, listener);
+            String bookId = downloadForm.get("S00224");
+            SapieLibraryException lastError = null;
+            for (int attempt = 1; attempt <= DownloadRetry.DEFAULT_MAX_ATTEMPTS; attempt++) {
+                checkDownloadCancelled();
+                try {
+                    return submitDownloadForm(downloadForm, outputDir, 0, traceId, listener);
+                } catch (SapieLibraryException e) {
+                    if (isDownloadCancelled()) {
+                        throw cancelledDownloadException(e);
+                    }
+                    lastError = e;
+                    if (!isRetryableDownloadFailure(e)
+                            || attempt == DownloadRetry.DEFAULT_MAX_ATTEMPTS) {
+                        throw e;
+                    }
+                    logger.warn("ダウンロード失敗、リトライします ({}/{}): bookId={}, status={}",
+                            attempt, DownloadRetry.DEFAULT_MAX_ATTEMPTS, bookId,
+                            e.getDiagnostics().get("httpStatus"));
+                    sleepBeforeDownloadRetry(attempt);
+                }
+            }
+            if (lastError != null) {
+                throw lastError;
+            }
+            throw failure("ダウンロードに失敗しました", traceId, 0, null, null);
         } finally {
             downloadInProgress = false;
             downloadCancelled = false;
             currentDownloadCall = null;
+        }
+    }
+
+    private SapieLibraryException cancelledDownloadException(Throwable cause) {
+        SapieLibraryException exception = new SapieLibraryException("ダウンロードがキャンセルされました", cause)
+                .withDiagnostic("stage", "download")
+                .withDiagnostic("reason", "cancelled");
+        return exception;
+    }
+
+    private static boolean isRetryableDownloadFailure(SapieLibraryException e) {
+        if (e == null) {
+            return false;
+        }
+        if (e.getCause() instanceof IOException) {
+            return true;
+        }
+        String status = e.getDiagnostics().get("httpStatus");
+        if (status != null) {
+            try {
+                return DownloadRetry.isRetryable(new DownloadRetry.HttpStatusException(
+                        Integer.parseInt(status), "HTTP " + status));
+            } catch (NumberFormatException ignored) {
+                // 数値でなければ再試行対象外
+            }
+        }
+        return false;
+    }
+
+    private void sleepBeforeDownloadRetry(int attemptNumber) throws SapieLibraryException {
+        long remaining = DownloadRetry.DEFAULT_INITIAL_BACKOFF_MS
+                * (1L << Math.min(attemptNumber - 1, 10));
+        while (remaining > 0) {
+            if (isDownloadCancelled()) {
+                throw cancelledDownloadException(null);
+            }
+            long step = Math.min(100L, remaining);
+            try {
+                Thread.sleep(step);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw cancelledDownloadException(e);
+            }
+            remaining -= step;
+        }
+        if (isDownloadCancelled()) {
+            throw cancelledDownloadException(null);
         }
     }
 

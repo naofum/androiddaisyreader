@@ -66,9 +66,7 @@ public class PageImageExtractor {
             PageImage image = parseDataUri(pageNo, src, outputDir);
             // DOM内の巨大なdata URI参照を早めに解放する
             img.removeAttr("src");
-            if (image != null) {
-                images.add(image);
-            }
+            images.add(image);
         }
 
         images.sort(Comparator.comparingInt(PageImage::getPageNo));
@@ -80,11 +78,11 @@ public class PageImageExtractor {
      */
     private PageImage parseDataUri(int pageNo, String src, File outputDir) throws IOException {
         if (src == null || !src.startsWith("data:")) {
-            return null;
+            throw new IOException("ページ画像がdata URIではありません: page=" + pageNo);
         }
         int comma = src.indexOf(',');
         if (comma < 0) {
-            return null;
+            throw new IOException("ページ画像のdata URIが不正です: page=" + pageNo);
         }
         String header = src.substring("data:".length(), comma);
         String payload = src.substring(comma + 1);
@@ -103,7 +101,8 @@ public class PageImageExtractor {
 
         String extension = extensionFromMime(mimeType);
         if (extension == null) {
-            return null;
+            throw new IOException("ページ画像の形式に対応していません: page=" + pageNo
+                    + ", mimeType=" + mimeType);
         }
 
         File outFile = new File(outputDir,
@@ -121,7 +120,7 @@ public class PageImageExtractor {
             }
         } catch (IllegalArgumentException e) {
             outFile.delete();
-            return null;
+            throw new IOException("ページ画像のデコードに失敗しました: page=" + pageNo, e);
         } catch (IOException e) {
             outFile.delete();
             throw e;
