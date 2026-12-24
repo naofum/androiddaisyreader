@@ -9,6 +9,7 @@ import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import org.androiddaisyreader.chattyconvert.exception.ChattyLibraryException;
+import org.androiddaisyreader.download.DownloadProgressListener;
 import org.androiddaisyreader.chattyconvert.model.Book;
 import org.androiddaisyreader.chattyconvert.model.BookDetail;
 import org.androiddaisyreader.chattyconvert.model.MyBoxBook;
@@ -31,6 +32,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.StringReader;
 import java.nio.charset.Charset;
@@ -73,7 +75,8 @@ public class ChattyLibraryClient implements Closeable {
     private final String loginId;
     private final String password;
     private final OkHttpClient httpClient;
-    private boolean loggedIn;
+    private volatile boolean loggedIn;
+    private volatile boolean downloadCancelled;
 
     /**
      * ChattyLibraryClientを構築する。
@@ -168,6 +171,31 @@ public class ChattyLibraryClient implements Closeable {
         httpClient.connectionPool().evictAll();
     }
 
+    /**
+     * 実行中のダウンロードをキャンセルする。
+     * {@link #download(int, File, DownloadProgressListener)} は synchronized のため、
+     * このメソッドは意図的に synchronized にせず UI スレッドから呼べるようにする。
+     */
+    public void cancelDownload() {
+        downloadCancelled = true;
+        httpClient.dispatcher().cancelAll();
+    }
+
+    private boolean isDownloadCancelled() {
+        return downloadCancelled;
+    }
+
+    private void checkDownloadCancelled() throws ChattyLibraryException {
+        if (downloadCancelled) {
+            throw new ChattyLibraryException("ダウンロードがキャンセルされました");
+        }
+    }
+
+    /** ダウンロードのキャンセル状態をリセットする。新しいダウンロード開始前に呼ぶ。 */
+    public void resetDownloadCancellation() {
+        downloadCancelled = false;
+    }
+
 
     // ========== ログイン処理 ==========
 
@@ -178,6 +206,7 @@ public class ChattyLibraryClient implements Closeable {
      * @throws ChattyLibraryException ログイン失敗時
      */
     public synchronized void login() throws ChattyLibraryException {
+        checkDownloadCancelled();
         logger.info("ログイン処理を開始します: loginId={}", org.androiddaisyreader.util.LogMask.mask(loginId));
 
         try {
@@ -667,11 +696,29 @@ public class ChattyLibraryClient implements Closeable {
      * @throws ChattyLibraryException ダウンロード失敗時
      */
     public synchronized File download(int bookId, File outputDir) throws ChattyLibraryException {
+        resetDownloadCancellation();
+        return download(bookId, outputDir, null);
+    }
+
+    /**
+     * 進捗通知付きで共有DAISY書庫の図書をダウンロードする。
+     *
+     * @param bookId    共有書庫側の図書ID
+     * @param outputDir 出力先ディレクトリ
+     * @param listener  進捗リスナー（不要な場合は null）
+     * @return 生成されたEPUBファイル
+     * @throws ChattyLibraryException ダウンロード失敗時
+     */
+    public synchronized File download(int bookId, File outputDir, DownloadProgressListener listener)
+            throws ChattyLibraryException {
+        checkDownloadCancelled();
         ensureLoggedIn();
+        checkDownloadCancelled();
         logger.info("ダウンロード処理を開始します: bookId={}", bookId);
 
         // 1. 図書詳細を取得してMY本箱に入れる
         BookDetail detail = getBookDetail(bookId);
+        checkDownloadCancelled();
         if (!detail.isReadable()) {
             throw new ChattyLibraryException("この本は読むことができません: bookId=" + bookId);
         }
@@ -682,15 +729,18 @@ public class ChattyLibraryClient implements Closeable {
             }
             addToMyBox(bookId, detail.getToken());
         }
+        checkDownloadCancelled();
 
         // 2. MY本箱ページを取得してエントリを探す
         String myBoxHtml = fetchMyBoxHtml();
+        checkDownloadCancelled();
         MyBoxEntry entry = findMyBoxEntry(myBoxHtml, bookId);
         if (entry == null) {
             throw new ChattyLibraryException("MY本箱に図書が見つかりません: bookId=" + bookId);
         }
 
-        File epubFile = downloadEntry(entry, String.valueOf(bookId), outputDir);
+        File epubFile = downloadEntry(entry, String.valueOf(bookId), outputDir, listener);
+        checkDownloadCancelled();
 
         // 3. 一時的に追加した図書だけMY本箱から削除する
         if (!wasAlreadyInMyBox) {
@@ -710,10 +760,29 @@ public class ChattyLibraryClient implements Closeable {
      */
     public synchronized File downloadFromMyBox(int myBoxBookId, File outputDir)
             throws ChattyLibraryException {
+        resetDownloadCancellation();
+        return downloadFromMyBox(myBoxBookId, outputDir, null);
+    }
+
+    /**
+     * 進捗通知付きでMY本箱にある図書を直接ダウンロードしてEPUBとして保存する。
+     *
+     * @param myBoxBookId MY本箱側の図書ID
+     * @param outputDir   出力先ディレクトリ
+     * @param listener    進捗リスナー（不要な場合は null）
+     * @return 生成されたEPUBファイル
+     * @throws ChattyLibraryException ダウンロード失敗時
+     */
+    public synchronized File downloadFromMyBox(int myBoxBookId, File outputDir,
+                                               DownloadProgressListener listener)
+            throws ChattyLibraryException {
+        checkDownloadCancelled();
         ensureLoggedIn();
+        checkDownloadCancelled();
         logger.info("MY本箱からダウンロードします: myBoxBookId={}", myBoxBookId);
 
         String myBoxHtml = fetchMyBoxHtml();
+        checkDownloadCancelled();
         MyBoxEntry entry = null;
         for (MyBoxBook book : parseMyBoxBooks(myBoxHtml)) {
             if (book.getMyBoxBookId() == myBoxBookId) {
@@ -726,16 +795,19 @@ public class ChattyLibraryClient implements Closeable {
             throw new ChattyLibraryException(
                     "MY本箱に図書が見つかりません: myBoxBookId=" + myBoxBookId);
         }
-        return downloadEntry(entry, "mybox_" + myBoxBookId, outputDir);
+        return downloadEntry(entry, "mybox_" + myBoxBookId, outputDir, listener);
     }
 
     /**
      * MY本箱のエントリから本文・リソースを取得してEPUBに変換する。
      */
-    private File downloadEntry(MyBoxEntry entry, String fileBaseName, File outputDir)
+    private File downloadEntry(MyBoxEntry entry, String fileBaseName, File outputDir,
+                               DownloadProgressListener listener)
             throws ChattyLibraryException {
         File tempDir = new File(outputDir, "chattylib_temp_" + fileBaseName);
         try {
+            checkDownloadCancelled();
+            notifyDownloadProgress(listener, 0, 0, 0, -1);
             deleteDirectory(tempDir);
             if (!tempDir.exists()) {
                 tempDir.mkdirs();
@@ -763,33 +835,56 @@ public class ChattyLibraryClient implements Closeable {
                 HttpUrl baseUrl = finalUrl.resolve(".");
                 contentBaseUrl = baseUrl != null ? baseUrl.toString() : finalUrl.toString();
             }
+            checkDownloadCancelled();
 
             // メインHTMLを保存
             writeStringToFile(new File(tempDir, "index.html"), contentHtml);
 
             // リンクされたリソースをすべてダウンロード
-            downloadLinkedResources(contentHtml, contentBaseUrl, tempDir, readUrlWithUuid);
+            downloadLinkedResources(contentHtml, contentBaseUrl, tempDir,
+                    readUrlWithUuid, listener);
+            checkDownloadCancelled();
 
             // scripts/smil.js で参照されている音声ファイル(mp3)をダウンロード
-            downloadSmilAudio(contentBaseUrl, tempDir, readUrlWithUuid);
+            downloadSmilAudio(contentBaseUrl, tempDir, readUrlWithUuid, listener);
+            checkDownloadCancelled();
 
             // EPUB に変換（smil.jsが無い等の変換失敗はダウンロードエラーとする）
             File epubFile = new File(outputDir, fileBaseName + ".epub");
+            boolean converted = false;
             try {
+                notifyDownloadProgress(listener, 0, 0, 0, -1);
                 org.androiddaisyreader.chattyconvert.converter.ChattyEpubConverter converter =
                         new org.androiddaisyreader.chattyconvert.converter.ChattyEpubConverter();
                 converter.convert(tempDir, epubFile);
+                checkDownloadCancelled();
+                converted = true;
                 logger.info("EPUBファイルを作成しました: {}", epubFile.getAbsolutePath());
+                return epubFile;
             } catch (org.androiddaisyreader.chattyconvert.exception.ChattyConvertException e) {
                 logger.warn("EPUB変換に失敗しました: {}", e.getMessage());
                 throw new ChattyLibraryException(
                         "EPUBへの変換に失敗しました: " + e.getMessage(), e);
+            } finally {
+                if (!converted) {
+                    epubFile.delete();
+                }
             }
-            return epubFile;
         } catch (IOException e) {
+            if (isDownloadCancelled()) {
+                throw new ChattyLibraryException("ダウンロードがキャンセルされました", e);
+            }
             throw new ChattyLibraryException("ダウンロード中にエラーが発生しました", e);
         } finally {
             deleteDirectory(tempDir);
+        }
+    }
+
+    private static void notifyDownloadProgress(DownloadProgressListener listener,
+                                               int fileIndex, int fileCount,
+                                               long downloadedBytes, long totalBytes) {
+        if (listener != null) {
+            listener.onProgress(fileIndex, fileCount, downloadedBytes, totalBytes);
         }
     }
 
@@ -831,7 +926,9 @@ public class ChattyLibraryClient implements Closeable {
      * css, js, a href, img src, audio src を対象とする。
      * リソースのベースURLはHTMLの&lt;base&gt;タグまたはリンクの絶対パスから判定する。
      */
-    private void downloadLinkedResources(String html, String baseUrl, File outputDir, String refererUrl) throws IOException {
+    private void downloadLinkedResources(String html, String baseUrl, File outputDir,
+                                         String refererUrl, DownloadProgressListener listener)
+            throws IOException {
         Document doc = Jsoup.parse(html, baseUrl);
 
         // <base href="..."> がある場合はそれを使用
@@ -873,14 +970,27 @@ public class ChattyLibraryClient implements Closeable {
             urls.add(el.absUrl("src"));
         }
 
-        logger.info("ダウンロード対象リソース: {}件", urls.size());
+        List<String> validUrls = new ArrayList<>();
         for (String resourceUrl : urls) {
-            if (resourceUrl.isEmpty()) {
-                continue;
+            if (resourceUrl != null && !resourceUrl.isEmpty()) {
+                validUrls.add(resourceUrl);
             }
+        }
+        logger.info("ダウンロード対象リソース: {}件", validUrls.size());
+        int fileCount = validUrls.size();
+        int fileIndex = 0;
+        for (String resourceUrl : validUrls) {
+            if (isDownloadCancelled()) {
+                throw new IOException("Download cancelled");
+            }
+            fileIndex++;
             try {
-                downloadFile(resourceUrl, baseUrl, outputDir, refererUrl);
+                downloadFile(resourceUrl, baseUrl, outputDir, refererUrl,
+                        fileIndex, fileCount, listener);
             } catch (IOException e) {
+                if (isDownloadCancelled()) {
+                    throw e;
+                }
                 logger.warn("リソースのダウンロードに失敗しました: {} - {}", resourceUrl, e.getMessage());
             }
         }
@@ -894,7 +1004,11 @@ public class ChattyLibraryClient implements Closeable {
      * @param tempDir 一時ダウンロードディレクトリ
      * @throws IOException 入出力エラー時
      */
-    private void downloadSmilAudio(String baseUrl, File tempDir, String refererUrl) throws IOException {
+    private void downloadSmilAudio(String baseUrl, File tempDir, String refererUrl,
+                                   DownloadProgressListener listener) throws IOException {
+        if (isDownloadCancelled()) {
+            throw new IOException("Download cancelled");
+        }
         File smilFile = new File(tempDir, "scripts/smil.js");
         if (!smilFile.exists()) {
             logger.warn("smil.jsが見つからないため音声ファイルを取得しません: {}", smilFile.getAbsolutePath());
@@ -906,15 +1020,28 @@ public class ChattyLibraryClient implements Closeable {
             logger.info("smil.jsに音声ファイルの参照がありません");
             return;
         }
-        logger.info("smil.jsから音声ファイルを取得します: {}件", audioSrcs.size());
+        List<String> resolvedUrls = new ArrayList<>();
         for (String src : audioSrcs) {
             String resolved = resolveUrl(baseUrl, src);
-            if (resolved == null || resolved.isEmpty()) {
-                continue;
+            if (resolved != null && !resolved.isEmpty()) {
+                resolvedUrls.add(resolved);
             }
+        }
+        logger.info("smil.jsから音声ファイルを取得します: {}件", resolvedUrls.size());
+        int fileCount = resolvedUrls.size();
+        int fileIndex = 0;
+        for (String resolved : resolvedUrls) {
+            if (isDownloadCancelled()) {
+                throw new IOException("Download cancelled");
+            }
+            fileIndex++;
             try {
-                downloadFile(resolved, baseUrl, tempDir, refererUrl);
+                downloadFile(resolved, baseUrl, tempDir, refererUrl,
+                        fileIndex, fileCount, listener);
             } catch (IOException e) {
+                if (isDownloadCancelled()) {
+                    throw e;
+                }
                 logger.warn("音声ファイルのダウンロードに失敗しました: {} - {}", resolved, e.getMessage());
             }
         }
@@ -957,7 +1084,12 @@ public class ChattyLibraryClient implements Closeable {
      * 指定URLからファイルをダウンロードして出力先に保存する。
      * ベースURLからの相対パスを維持してディレクトリ構造を保つ。
      */
-    private void downloadFile(String url, String baseUrl, File outputDir, String refererUrl) throws IOException {
+    private void downloadFile(String url, String baseUrl, File outputDir, String refererUrl,
+                              int fileIndex, int fileCount, DownloadProgressListener listener)
+            throws IOException {
+        if (isDownloadCancelled()) {
+            throw new IOException("Download cancelled");
+        }
         Request.Builder requestBuilder = new Request.Builder().url(url).get();
         if (refererUrl != null && !refererUrl.isEmpty()) {
             requestBuilder.addHeader("Referer", refererUrl);
@@ -983,11 +1115,21 @@ public class ChattyLibraryClient implements Closeable {
                 parent.mkdirs();
             }
 
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            long totalBytes = body.contentLength();
+            long downloadedBytes = 0;
+            notifyDownloadProgress(listener, fileIndex, fileCount, 0, totalBytes);
+            try (InputStream in = body.byteStream();
+                 FileOutputStream fos = new FileOutputStream(outFile)) {
                 byte[] buffer = new byte[8192];
                 int bytesRead;
-                while ((bytesRead = body.byteStream().read(buffer)) != -1) {
+                while ((bytesRead = in.read(buffer)) != -1) {
+                    if (isDownloadCancelled()) {
+                        throw new IOException("Download cancelled");
+                    }
                     fos.write(buffer, 0, bytesRead);
+                    downloadedBytes += bytesRead;
+                    notifyDownloadProgress(listener, fileIndex, fileCount,
+                            downloadedBytes, totalBytes);
                 }
             }
             logger.debug("ダウンロード完了: {}", relativePath);

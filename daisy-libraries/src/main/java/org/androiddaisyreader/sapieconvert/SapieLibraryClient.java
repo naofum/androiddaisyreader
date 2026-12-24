@@ -9,6 +9,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import org.androiddaisyreader.download.DownloadProgressListener;
 import org.androiddaisyreader.sapieconvert.exception.SapieLibraryException;
 import org.androiddaisyreader.sapieconvert.model.Book;
 import org.androiddaisyreader.sapieconvert.model.SearchResult;
@@ -74,6 +75,11 @@ public class SapieLibraryClient implements Closeable {
 
     /** 実行中の検索 Call（{@link #cancelSearch()} によるキャンセル用）。 */
     private volatile Call currentSearchCall;
+
+    /** 実行中のダウンロード Call（{@link #cancelDownload()} によるキャンセル用）。 */
+    private volatile Call currentDownloadCall;
+    private volatile boolean downloadInProgress;
+    private volatile boolean downloadCancelled;
 
     public SapieLibraryClient(String loginId, String password) {
         this.loginId = loginId;
@@ -150,6 +156,39 @@ public class SapieLibraryClient implements Closeable {
         httpClient.connectionPool().evictAll();
     }
 
+    /**
+     * ダウンロードのキャンセル状態をリセットする。
+     * 新しいダウンロード開始前に呼ぶ。
+     */
+    public void resetDownloadCancellation() {
+        downloadCancelled = false;
+    }
+
+    /**
+     * 実行中のダウンロードをキャンセルする。
+     * {@link #download(Map, File, DownloadProgressListener)} は synchronized のため、
+     * このメソッドは意図的に synchronized にせず UI スレッドから呼べるようにする。
+     */
+    public void cancelDownload() {
+        downloadCancelled = true;
+        Call call = currentDownloadCall;
+        if (call != null) {
+            call.cancel();
+        }
+    }
+
+    private boolean isDownloadCancelled() {
+        return downloadInProgress && downloadCancelled;
+    }
+
+    private void checkDownloadCancelled() throws SapieLibraryException {
+        if (isDownloadCancelled()) {
+            throw new SapieLibraryException("ダウンロードがキャンセルされました")
+                    .withDiagnostic("stage", "download")
+                    .withDiagnostic("reason", "cancelled");
+        }
+    }
+
     // ========== ログイン処理 ==========
 
     /**
@@ -172,6 +211,7 @@ public class SapieLibraryClient implements Closeable {
      */
     private synchronized Document login(String loginActionUrl, String traceId)
             throws SapieLibraryException {
+        checkDownloadCancelled();
         String safeLoginUrl = safeUrl(loginActionUrl);
         logger.info("サピエ図書館へのログインを開始します: traceId={}, loginId={}, action={}",
                 traceId, org.androiddaisyreader.util.LogMask.mask(loginId), safeLoginUrl);
@@ -189,7 +229,11 @@ public class SapieLibraryClient implements Closeable {
                 .build();
 
         Document doc;
-        try (Response response = httpClient.newCall(request).execute()) {
+        Call call = httpClient.newCall(request);
+        if (downloadInProgress) {
+            currentDownloadCall = call;
+        }
+        try (Response response = call.execute()) {
             logger.debug("ログイン応答: traceId={}, HTTP {}, chain={}",
                     traceId, response.code(), describeResponseChain(response));
             if (!response.isSuccessful()) {
@@ -215,13 +259,24 @@ public class SapieLibraryClient implements Closeable {
                         .withDiagnostic("pageKind", describePage(doc));
             }
         } catch (IOException e) {
+            if (isDownloadCancelled()) {
+                throw new SapieLibraryException("ダウンロードがキャンセルされました", e)
+                        .withDiagnostic("stage", "login")
+                        .withDiagnostic("traceId", traceId)
+                        .withDiagnostic("reason", "cancelled");
+            }
             throw new SapieLibraryException("ログイン中にネットワークエラーが発生しました", e)
                     .withDiagnostic("stage", "login")
                     .withDiagnostic("traceId", traceId)
                     .withDiagnostic("url", safeLoginUrl)
                     .withDiagnostic("error", e.getClass().getSimpleName());
+        } finally {
+            if (currentDownloadCall == call) {
+                currentDownloadCall = null;
+            }
         }
 
+        checkDownloadCancelled();
         loggedIn = true;
         logger.info("ログイン成功: traceId={}, 遷移先={}", traceId, safeText(doc.title(), 80));
         return doc;
@@ -578,14 +633,37 @@ public class SapieLibraryClient implements Closeable {
      */
     public synchronized File download(Map<String, String> downloadForm, File outputDir)
             throws SapieLibraryException {
+        resetDownloadCancellation();
+        return download(downloadForm, outputDir, null);
+    }
+
+    /**
+     * 進捗通知付きでダウンロードする。
+     *
+     * @param downloadForm 検索結果から抽出したダウンロードフォームの hidden input 一式
+     * @param outputDir    出力先ディレクトリ
+     * @param listener     進捗リスナー（不要な場合は null）
+     * @return 保存されたファイル
+     * @throws SapieLibraryException ダウンロード失敗時
+     */
+    public synchronized File download(Map<String, String> downloadForm, File outputDir,
+                                      DownloadProgressListener listener)
+            throws SapieLibraryException {
         String traceId = newTraceId();
         if (downloadForm == null || downloadForm.isEmpty()) {
             throw failure("ダウンロードフォームが取得できていません。再検索してください。",
                     traceId, 0, null, null);
         }
-        logger.info("ダウンロード開始: traceId={}, bookId={}, form={}",
-                traceId, downloadForm.get("S00224"), describeSelectedFields(downloadForm));
-        return submitDownloadForm(downloadForm, outputDir, 0, traceId);
+        downloadInProgress = true;
+        try {
+            logger.info("ダウンロード開始: traceId={}, bookId={}, form={}",
+                    traceId, downloadForm.get("S00224"), describeSelectedFields(downloadForm));
+            return submitDownloadForm(downloadForm, outputDir, 0, traceId, listener);
+        } finally {
+            downloadInProgress = false;
+            downloadCancelled = false;
+            currentDownloadCall = null;
+        }
     }
 
     private static final int MAX_DOWNLOAD_HOPS = 4;
@@ -596,11 +674,13 @@ public class SapieLibraryClient implements Closeable {
      * 次のフォームを辿る/ログインして再試行する。
      */
     private File submitDownloadForm(Map<String, String> form, File outputDir, int hop,
-                                    String traceId) throws SapieLibraryException {
+                                    String traceId, DownloadProgressListener listener)
+            throws SapieLibraryException {
         if (hop > MAX_DOWNLOAD_HOPS) {
             throw failure("ダウンロードの遷移が多すぎます（中断）",
                     traceId, hop, form.get(FORM_ACTION_KEY), null);
         }
+        checkDownloadCancelled();
 
         String actionUrl = form.get(FORM_ACTION_KEY);
         if (actionUrl == null || actionUrl.isEmpty()) {
@@ -626,7 +706,10 @@ public class SapieLibraryClient implements Closeable {
                 .post(builder.build())
                 .build();
 
-        try (Response response = httpClient.newCall(request).execute()) {
+        Call call = httpClient.newCall(request);
+        currentDownloadCall = call;
+        checkDownloadCancelled();
+        try (Response response = call.execute()) {
             logger.debug("ダウンロード応答詳細: traceId={}, hop={}, HTTP {}, chain={}",
                     traceId, hop, response.code(), describeResponseChain(response));
             if (!response.isSuccessful()) {
@@ -658,7 +741,13 @@ public class SapieLibraryClient implements Closeable {
                     hop, traceId, response.code(), contentType, disposition);
 
             if (downloadable || (contentType.isEmpty() && attachment)) {
-                File saved = saveDownloadedFile(body, bookId, response, outputDir);
+                File saved = saveDownloadedFile(body, bookId, response, outputDir, listener);
+                try {
+                    checkDownloadCancelled();
+                } catch (SapieLibraryException e) {
+                    saved.delete();
+                    throw e;
+                }
                 String fileType = detectBookType(saved);
                 long size = saved.length();
                 String name = saved.getName();
@@ -710,11 +799,11 @@ public class SapieLibraryClient implements Closeable {
                         logger.info("ログイン後の認証済みフォームでダウンロードを再開します: traceId={}, action={}, {}",
                                 traceId, safeUrl(authenticatedForm.get(FORM_ACTION_KEY)),
                                 describeSelectedFields(authenticatedForm));
-                        return submitDownloadForm(authenticatedForm, outputDir, hop + 1, traceId);
+                        return submitDownloadForm(authenticatedForm, outputDir, hop + 1, traceId, listener);
                     }
                     logger.debug("認証済みFDOWNを取得できず元フォームを再送: traceId={}, hop={}",
                             traceId, hop);
-                    return submitDownloadForm(form, outputDir, hop + 1, traceId);
+                    return submitDownloadForm(form, outputDir, hop + 1, traceId, listener);
                 } catch (SapieLibraryException e) {
                     e.withDiagnostic("stage", "login")
                             .withDiagnostic("traceId", traceId)
@@ -735,7 +824,7 @@ public class SapieLibraryClient implements Closeable {
                 logger.info("中間ページから次のダウンロードフォームを取得(hop={}): traceId={}, action={}, {}, fields={}",
                         hop, traceId, safeUrl(nextForm.get(FORM_ACTION_KEY)),
                         describeSelectedFields(nextForm), nextForm.keySet());
-                return submitDownloadForm(nextForm, outputDir, hop + 1, traceId);
+                return submitDownloadForm(nextForm, outputDir, hop + 1, traceId, listener);
             }
 
             // それ以外はエラー
@@ -759,10 +848,21 @@ public class SapieLibraryClient implements Closeable {
                     "ダウンロードに失敗しました（ファイルを取得できません） / " + summary,
                     traceId, hop, actionUrl, diag);
         } catch (IOException e) {
+            if (isDownloadCancelled()) {
+                throw new SapieLibraryException("ダウンロードがキャンセルされました", e)
+                        .withDiagnostic("stage", "download")
+                        .withDiagnostic("traceId", traceId)
+                        .withDiagnostic("hop", String.valueOf(hop))
+                        .withDiagnostic("reason", "cancelled");
+            }
             Map<String, String> diag = new LinkedHashMap<>();
             diag.put("error", e.getClass().getSimpleName());
             throw failure("ダウンロード中にネットワークエラーが発生しました", e,
                     traceId, hop, actionUrl, diag);
+        } finally {
+            if (currentDownloadCall == call) {
+                currentDownloadCall = null;
+            }
         }
     }
 
@@ -929,8 +1029,10 @@ public class SapieLibraryClient implements Closeable {
         }
     }
 
-    private File saveDownloadedFile(ResponseBody body, String bookId, Response response,
-                                    File outputDir) throws IOException, SapieLibraryException {
+    File saveDownloadedFile(ResponseBody body, String bookId, Response response,
+                            File outputDir, DownloadProgressListener listener)
+            throws IOException, SapieLibraryException {
+        checkDownloadCancelled();
         if (!outputDir.exists() && !outputDir.mkdirs()) {
             throw new SapieLibraryException("出力ディレクトリを作成できません: " + outputDir);
         }
@@ -938,13 +1040,32 @@ public class SapieLibraryClient implements Closeable {
         String fileName = extractFileName(response, bookId);
         File outFile = new File(outputDir, fileName);
 
+        long totalBytes = body.contentLength();
+        long downloadedBytes = 0;
+        if (listener != null) {
+            listener.onProgress(1, 1, 0, totalBytes);
+        }
         try (InputStream in = body.byteStream();
              FileOutputStream out = new FileOutputStream(outFile)) {
             byte[] buffer = new byte[8192];
             int read;
             while ((read = in.read(buffer)) != -1) {
+                checkDownloadCancelled();
                 out.write(buffer, 0, read);
+                downloadedBytes += read;
+                if (listener != null) {
+                    listener.onProgress(1, 1, downloadedBytes, totalBytes);
+                }
             }
+        } catch (IOException | SapieLibraryException e) {
+            outFile.delete();
+            throw e;
+        }
+        try {
+            checkDownloadCancelled();
+        } catch (SapieLibraryException e) {
+            outFile.delete();
+            throw e;
         }
         logger.info("ダウンロード完了: {}", outFile.getAbsolutePath());
         return outFile;

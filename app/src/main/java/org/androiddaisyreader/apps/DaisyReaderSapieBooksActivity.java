@@ -7,9 +7,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.androiddaisyreader.adapter.DaisyBookPagingAdapter;
 import org.androiddaisyreader.base.DaisyEbookReaderBaseActivity;
+import org.androiddaisyreader.download.DownloadProgressListener;
 import org.androiddaisyreader.help.DaisyReaderHelpDetailActivity;
 import org.androiddaisyreader.help.HelpContent;
 import org.androiddaisyreader.model.DaisyBookInfo;
@@ -37,6 +40,7 @@ import android.util.Log;
 import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.View;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -59,6 +63,7 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
     private static final int MIN_QUERY_LENGTH = 2;
     /** 検索入力のデバウンス（ms）。 */
     private static final long SEARCH_DEBOUNCE_MS = 800;
+    private static final int CLICK_ID_DOWNLOAD_CANCEL = 100004;
 
     private SQLiteDaisyBookHelper mSql;
     private DaisyBookPagingAdapter mPagingAdapter;
@@ -70,6 +75,9 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
     private final ExecutorService pagingExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
     private final Handler searchHandler = new Handler(Looper.getMainLooper());
+    private DownloadProgressController downloadProgress;
+    private final AtomicBoolean downloading = new AtomicBoolean(false);
+    private volatile SapieLibraryClient activeDownloadClient;
     private volatile boolean isLoadingMore = false;
     private volatile boolean hasMoreData = true;
     private volatile int currentPage = 0;
@@ -129,6 +137,15 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
         setContentView(R.layout.activity_sapie_books);
 
         mTextSearch = findViewById(R.id.edit_text_search);
+        downloadProgress = new DownloadProgressController(this);
+        View downloadCancelButton = findViewById(R.id.download_cancel_button);
+        downloadCancelButton.setOnClickListener(v -> {
+            if (handleClickItem(CLICK_ID_DOWNLOAD_CANCEL)) {
+                cancelDownload();
+            } else {
+                speakTextOnHandler(getString(R.string.sapie_download_cancel));
+            }
+        });
 
         String websiteName = getIntent().getStringExtra(Constants.NAME_WEBSITE);
 
@@ -426,10 +443,79 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (downloadProgress != null) {
+            downloadProgress.cancelForDestroy();
+        }
+        // 画面終了時もダウンロードを中断する。部分ファイル削除はバックグラウンド処理側で行う。
+        SapieLibraryClient active = activeDownloadClient;
+        if (active != null) {
+            active.cancelDownload();
+        }
+        SapieLibraryClient shared;
+        synchronized (this) {
+            shared = sharedClient;
+            sharedClient = null;
+            if (shared != null) {
+                shared.cancelSearch();
+                if (downloading.get()) {
+                    shared.cancelDownload();
+                }
+            }
+        }
         searchHandler.removeCallbacksAndMessages(null);
         pagingExecutor.shutdown();
         downloadExecutor.shutdown();
-        resetSharedClient();
+
+        // ダウンロード処理の後始末が終わってからクライアントを閉じる。
+        if (shared == null) {
+            return;
+        }
+        Thread closer = new Thread(() -> {
+            try {
+                downloadExecutor.awaitTermination(30, TimeUnit.SECONDS);
+                pagingExecutor.awaitTermination(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                downloadExecutor.shutdownNow();
+                pagingExecutor.shutdownNow();
+                try {
+                    shared.close();
+                } catch (Exception ignored) {
+                    // クローズ失敗は無視
+                }
+            }
+        }, "SapieLibraryClient-close");
+        closer.setDaemon(true);
+        closer.start();
+    }
+
+    /** ダウンロードのキャンセル。実行中の通信を中断する。UI スレッドから呼ぶ。 */
+    private void cancelDownload() {
+        if (!downloadProgress.beginCancel()) {
+            return;
+        }
+        SapieLibraryClient client = activeDownloadClient;
+        if (client != null) {
+            client.cancelDownload();
+        } else {
+            SapieLibraryClient shared = sharedClient;
+            if (shared != null) {
+                shared.cancelDownload();
+            }
+        }
+    }
+
+    /** 画面終了後に生成された共有クライアントを、同一インスタンスなら閉じて破棄する。 */
+    private synchronized void closeSharedClientIfSame(SapieLibraryClient client) {
+        if (sharedClient == client) {
+            sharedClient = null;
+            try {
+                client.close();
+            } catch (Exception ignored) {
+                // クローズ失敗は無視
+            }
+        }
     }
 
     private void downloadABook(int position) {
@@ -474,18 +560,50 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
         startExtras.put("bookIdMatch", String.valueOf(bookId.equals(downloadForm.get("S00224"))));
         LogFile.logContext(TAG, "Sapie download request", startExtras);
 
+        if (!downloading.compareAndSet(false, true)) {
+            return;
+        }
+        downloadProgress.show();
         Toast.makeText(this, getString(R.string.message_downloading_file), Toast.LENGTH_SHORT).show();
         speakText(getString(R.string.message_downloading_file));
 
         downloadExecutor.execute(() -> {
+            File downloadedFile = null;
             try {
+                if (downloadProgress.isCancelled()) {
+                    throw new java.io.IOException("Download cancelled");
+                }
                 File tempDir = new File(getCacheDir(), "sapie");
                 if (!tempDir.exists()) tempDir.mkdirs();
 
                 // 検索と同一のセッション(Cookie)を使って、検索結果に埋め込まれていた
                 // ダウンロードフォームをそのまま download.aspx へPOSTする。
                 SapieLibraryClient client = getSharedClient();
-                File downloadedFile = client.download(downloadForm, tempDir);
+                if (downloadProgress.isCancelled()) {
+                    if (isFinishing() || isDestroyed()) {
+                        closeSharedClientIfSame(client);
+                    }
+                    throw new java.io.IOException("Download cancelled");
+                }
+                client.resetDownloadCancellation();
+                activeDownloadClient = client;
+                if (downloadProgress.isCancelled()) {
+                    if (isFinishing() || isDestroyed()) {
+                        closeSharedClientIfSame(client);
+                    }
+                    throw new java.io.IOException("Download cancelled");
+                }
+                DownloadProgressListener listener = downloadProgress::onProgress;
+                downloadedFile = client.download(downloadForm, tempDir, listener);
+                activeDownloadClient = null;
+                if (downloadProgress.isCancelled()) {
+                    downloadedFile.delete();
+                    downloadedFile = null;
+                    throw new java.io.IOException("Download cancelled");
+                }
+
+                // 通信完了。ローカル保存中は進捗不明のため不確定表示にする。
+                downloadProgress.setFinalizing();
 
                 String safeTitle = bookTitle.replaceAll("[\\\\/:*?\"<>|]", "_");
                 String fileName = safeTitle + fileExtensionOf(downloadedFile);
@@ -504,6 +622,7 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
                         Constants.NUMBER_OF_RECENTBOOK_DEFAULT, mSql);
 
                 downloadedFile.delete();
+                downloadedFile = null;
 
                 Map<String, String> savedExtras = new LinkedHashMap<>();
                 savedExtras.put("bookId", bookId);
@@ -516,6 +635,9 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
                 showDownloadCompleteNotification(fileName, savedUri);
 
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
                     Toast.makeText(DaisyReaderSapieBooksActivity.this,
                             getString(R.string.message_download_complete), Toast.LENGTH_SHORT).show();
                     Intent downloaded = new Intent(DaisyReaderSapieBooksActivity.this,
@@ -523,21 +645,48 @@ public class DaisyReaderSapieBooksActivity extends DaisyEbookReaderBaseActivity 
                     startActivity(downloaded);
                 });
             } catch (Exception e) {
-                Log.e(TAG, "Download failed", e);
-                Map<String, String> failureExtras = new LinkedHashMap<>();
-                failureExtras.put("bookId", bookId);
-                failureExtras.put("title", bookTitle);
-                if (e instanceof SapieLibraryException) {
-                    failureExtras.putAll(((SapieLibraryException) e).getDiagnostics());
-                } else {
-                    failureExtras.put("error", e.getClass().getSimpleName());
+                if (downloadedFile != null) {
+                    downloadedFile.delete();
                 }
-                LogFile.logContext(TAG, "Sapie download failed", failureExtras);
-                LogFile.e(TAG, "Sapie download failed: bookId=" + bookId, e);
-                runOnUiThread(() -> {
-                    speakText(getString(R.string.error_cannot_dowload));
-                    showErrorWithLogSend(getString(R.string.error_cannot_dowload), e, failureExtras);
-                });
+                if (downloadProgress.isCancelled()) {
+                    Log.i(TAG, "Sapie download cancelled: bookId=" + bookId);
+                    Map<String, String> cancelExtras = new LinkedHashMap<>();
+                    cancelExtras.put("bookId", bookId);
+                    cancelExtras.put("title", bookTitle);
+                    LogFile.logContext(TAG, "Sapie download cancelled", cancelExtras);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        String message = getString(R.string.sapie_download_canceled);
+                        Toast.makeText(DaisyReaderSapieBooksActivity.this,
+                                message, Toast.LENGTH_LONG).show();
+                        speakText(message);
+                    });
+                } else {
+                    Log.e(TAG, "Download failed", e);
+                    Map<String, String> failureExtras = new LinkedHashMap<>();
+                    failureExtras.put("bookId", bookId);
+                    failureExtras.put("title", bookTitle);
+                    if (e instanceof SapieLibraryException) {
+                        failureExtras.putAll(((SapieLibraryException) e).getDiagnostics());
+                    } else {
+                        failureExtras.put("error", e.getClass().getSimpleName());
+                    }
+                    LogFile.logContext(TAG, "Sapie download failed", failureExtras);
+                    LogFile.e(TAG, "Sapie download failed: bookId=" + bookId, e);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        speakText(getString(R.string.error_cannot_dowload));
+                        showErrorWithLogSend(getString(R.string.error_cannot_dowload), e, failureExtras);
+                    });
+                }
+            } finally {
+                activeDownloadClient = null;
+                downloading.set(false);
+                downloadProgress.hide();
             }
         });
     }

@@ -328,6 +328,21 @@ class ChattyLibraryClientTest {
     // ========== smil.js音声パス抽出のテスト ==========
 
     @Test
+    void testCancelAndResetDownload() {
+        client.cancelDownload();
+        assertThrows(ChattyLibraryException.class, client::login);
+        client.resetDownloadCancellation();
+        try {
+            // reset後はキャンセル状態が残っていないこと（ここではネットワークに行かず確認）
+            Field field = ChattyLibraryClient.class.getDeclaredField("downloadCancelled");
+            field.setAccessible(true);
+            assertFalse(field.getBoolean(client));
+        } catch (Exception e) {
+            fail(e);
+        }
+    }
+
+    @Test
     void testExtractAudioSrcs_srcAndRefMixed() {
         String smil = "var cAudioItems = {\n"
                 + "\ts001_00001:{src:'./sounds/sound00001.mp3',begin:0.030,end:2.820},\n"

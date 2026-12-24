@@ -1,14 +1,30 @@
 package org.androiddaisyreader.sapieconvert;
 
+import okhttp3.MediaType;
+import okhttp3.Protocol;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import okio.Buffer;
+import okio.BufferedSource;
+import okio.Source;
+import okio.Timeout;
+import org.androiddaisyreader.download.DownloadProgressListener;
+import org.androiddaisyreader.sapieconvert.exception.SapieLibraryException;
 import org.androiddaisyreader.sapieconvert.model.Book;
 import org.androiddaisyreader.sapieconvert.model.SearchResult;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
+import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -317,6 +333,121 @@ class SapieLibraryClientTest {
         assertTrue(summary.contains("S00202=33"));
         assertFalse(summary.contains("secret"));
         assertFalse(summary.contains("RTNTME"));
+    }
+
+    @Test
+    void testSaveDownloadedFile_reportsProgressAndWritesBytes(@TempDir Path tempDir) throws Exception {
+        byte[] data = new byte[20000];
+        for (int i = 0; i < data.length; i++) {
+            data[i] = (byte) (i % 251);
+        }
+        client.resetDownloadCancellation();
+
+        ResponseBody body = new ResponseBody() {
+            @Override
+            public MediaType contentType() {
+                return MediaType.parse("application/zip");
+            }
+
+            @Override
+            public long contentLength() {
+                return data.length;
+            }
+
+            @Override
+            public BufferedSource source() {
+                return new Buffer().write(data);
+            }
+        };
+        Response response = new Response.Builder()
+                .request(new Request.Builder().url("https://example.test/download").build())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .header("Content-Disposition", "attachment; filename=\"book.zip\"")
+                .body(body)
+                .build();
+
+        List<long[]> events = new ArrayList<>();
+        DownloadProgressListener listener = (fileIndex, fileCount, downloadedBytes, totalBytes) ->
+                events.add(new long[]{fileIndex, fileCount, downloadedBytes, totalBytes});
+        File outDir = tempDir.resolve("output").toFile();
+
+        File saved = client.saveDownloadedFile(body, "book1", response, outDir, listener);
+
+        assertArrayEquals(data, Files.readAllBytes(saved.toPath()));
+        assertEquals("book.zip", saved.getName());
+        assertFalse(events.isEmpty());
+        long[] last = events.get(events.size() - 1);
+        assertEquals(1L, last[0]);
+        assertEquals(1L, last[1]);
+        assertEquals(data.length, last[2]);
+        assertEquals(data.length, last[3]);
+    }
+
+    @Test
+    void testSaveDownloadedFile_cancelledMidStreamDeletesPartialFile(@TempDir Path tempDir) throws Exception {
+        Field inProgress = SapieLibraryClient.class.getDeclaredField("downloadInProgress");
+        inProgress.setAccessible(true);
+        inProgress.setBoolean(client, true);
+        client.resetDownloadCancellation();
+
+        byte[] data = new byte[32768];
+        Source source = new Source() {
+            private int offset;
+
+            @Override
+            public long read(Buffer sink, long byteCount) {
+                if (offset >= data.length) {
+                    return -1;
+                }
+                int chunk = Math.min(4096, data.length - offset);
+                sink.write(data, offset, chunk);
+                offset += chunk;
+                // 読み込み途中でキャンセルされた状態を作る
+                client.cancelDownload();
+                return chunk;
+            }
+
+            @Override
+            public Timeout timeout() {
+                return Timeout.NONE;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        ResponseBody body = new ResponseBody() {
+            @Override
+            public MediaType contentType() {
+                return MediaType.parse("application/zip");
+            }
+
+            @Override
+            public long contentLength() {
+                return data.length;
+            }
+
+            @Override
+            public BufferedSource source() {
+                return okio.Okio.buffer(source);
+            }
+        };
+        Response response = new Response.Builder()
+                .request(new Request.Builder().url("https://example.test/download").build())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(body)
+                .build();
+        File outDir = tempDir.resolve("cancel").toFile();
+
+        assertThrows(SapieLibraryException.class,
+                () -> client.saveDownloadedFile(body, "cancelbook", response, outDir, null));
+
+        File expected = new File(outDir, "cancelbook.zip");
+        assertFalse(expected.exists(), "キャンセル時に途中ファイルが残らないこと");
     }
 
     @Test

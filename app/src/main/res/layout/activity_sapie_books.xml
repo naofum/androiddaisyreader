@@ -32,4 +32,6 @@
         android:layout_marginRight="10dp"
         android:clipToPadding="false" />
 
+    <include layout="@layout/view_download_progress" />
+
 </LinearLayout>

@@ -22,6 +22,7 @@ import org.androiddaisyreader.base.DaisyEbookReaderBaseActivity;
 import org.androiddaisyreader.aozoraconvert.AozoraClient;
 import org.androiddaisyreader.aozoraconvert.AozoraEpubConverter;
 import org.androiddaisyreader.chattyconvert.ChattyLibraryClient;
+import org.androiddaisyreader.download.DownloadProgressListener;
 import org.androiddaisyreader.machiiroconvert.MachiiroClient;
 import org.androiddaisyreader.machiiroconvert.model.Municipality;
 import org.androiddaisyreader.mykohoconvert.MyKohoClient;
@@ -94,6 +95,11 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
     private Future<?> downloadFuture;
     private final AtomicBoolean downloadCancelled = new AtomicBoolean(false);
 
+    private static final int CLICK_ID_CHATTY_CANCEL = 100004;
+    private DownloadProgressController downloadProgress;
+    private final AtomicBoolean chattyDownloading = new AtomicBoolean(false);
+    private volatile ChattyLibraryClient activeChattyClient;
+
     private boolean isChattyLib = false;
     private boolean isAozora = false;
     private boolean isKoho = false;
@@ -106,6 +112,15 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
         setContentView(R.layout.activity_download_books);
 
         mTextSearch = (EditText) findViewById(R.id.edit_text_search);
+        downloadProgress = new DownloadProgressController(this);
+        View chattyCancelButton = findViewById(R.id.download_cancel_button);
+        chattyCancelButton.setOnClickListener(v -> {
+            if (handleClickItem(CLICK_ID_CHATTY_CANCEL)) {
+                cancelChattyDownload();
+            } else {
+                speakTextOnHandler(getString(R.string.sapie_download_cancel));
+            }
+        });
         mLink = getIntent().getStringExtra(Constants.LINK_WEBSITE);
         String websiteName = getIntent().getStringExtra(Constants.NAME_WEBSITE);
 
@@ -332,6 +347,15 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
             }
             mDownloadReceiver = null;
         }
+        if (downloadProgress != null) {
+            downloadProgress.cancelForDestroy();
+        }
+        // 画面終了時も ChattyLib のダウンロードを中断する。
+        ChattyLibraryClient active = activeChattyClient;
+        if (active != null) {
+            active.cancelDownload();
+        }
+        downloadExecutor.shutdown();
         super.onDestroy();
     }
 
@@ -501,67 +525,144 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
             return;
         }
 
+        if (!chattyDownloading.compareAndSet(false, true)) {
+            return;
+        }
+        downloadProgress.show();
+
         Toast.makeText(this, getString(R.string.message_downloading_file), Toast.LENGTH_SHORT).show();
         speakText(getString(R.string.message_downloading_file));
 
-        pagingExecutor.execute(() -> {
+        downloadExecutor.execute(() -> {
+            java.io.File tempDir = new java.io.File(getCacheDir(), "chattylib");
+            ChattyLibraryClient client = null;
+            java.io.File epubFile = null;
             try {
+                if (downloadProgress.isCancelled()) {
+                    throw new java.io.IOException("Download cancelled");
+                }
                 String loginId = ChattyLibPreferences.getLoginId(getApplicationContext());
                 String password = ChattyLibPreferences.getPassword(getApplicationContext());
 
-                try (ChattyLibraryClient client = new ChattyLibraryClient(loginId, password)) {
-                    client.login();
-                    // 一時ディレクトリでダウンロード＋EPUB変換
-                    java.io.File tempDir = new java.io.File(getCacheDir(), "chattylib");
-                    if (!tempDir.exists()) tempDir.mkdirs();
-                    // MY本箱の本は直接ダウンロードし、MY本箱を変更しない
-                    java.io.File epubFile = isMyBoxBook
-                            ? client.downloadFromMyBox(bookId, tempDir)
-                            : client.download(bookId, tempDir);
+                client = new ChattyLibraryClient(loginId, password);
+                if (downloadProgress.isCancelled()) {
+                    throw new java.io.IOException("Download cancelled");
+                }
+                client.resetDownloadCancellation();
+                activeChattyClient = client;
+                if (downloadProgress.isCancelled()) {
+                    throw new java.io.IOException("Download cancelled");
+                }
+                client.login();
+                if (downloadProgress.isCancelled()) {
+                    throw new java.io.IOException("Download cancelled");
+                }
 
-                    // Downloads フォルダーに保存 + MediaStore 登録
-                    String fileName = mDaisyBook.getTitle().replaceAll("[\\\\/:*?\"<>|]", "_") + ".epub";
-                    android.net.Uri savedUri = saveToDownloadsAndMediaStore(epubFile, fileName);
-                    String savedPath = (savedUri != null) ? savedUri.toString() : epubFile.getAbsolutePath();
+                // 一時ディレクトリでダウンロード＋EPUB変換
+                if (!tempDir.exists()) tempDir.mkdirs();
+                DownloadProgressListener listener = downloadProgress::onProgress;
+                // MY本箱の本は直接ダウンロードし、MY本箱を変更しない
+                epubFile = isMyBoxBook
+                        ? client.downloadFromMyBox(bookId, tempDir, listener)
+                        : client.download(bookId, tempDir, listener);
+                activeChattyClient = null;
+                if (downloadProgress.isCancelled()) {
+                    throw new java.io.IOException("Download cancelled");
+                }
 
-                    // DB に登録
-                    DaisyBookInfo updatedInfo = new DaisyBookInfo(
-                            mDaisyBook.getId(), mDaisyBook.getTitle(),
-                            savedPath,
-                            mDaisyBook.getAuthor(), mDaisyBook.getPublisher(),
-                            mDaisyBook.getDate(), mDaisyBook.getSort());
-                    mSql.addOrReplaceDaisyBook(updatedInfo, Constants.TYPE_DOWNLOADED_BOOK);
-                    DaisyBookUtil.addRecentBookToSQLite(updatedInfo,
-                            Constants.NUMBER_OF_RECENTBOOK_DEFAULT, mSql);
+                // 通信完了。保存中は進捗不明のため不確定表示にする。
+                downloadProgress.setFinalizing();
 
-                    // 一時ファイル削除
+                // Downloads フォルダーに保存 + MediaStore 登録
+                String fileName = mDaisyBook.getTitle().replaceAll("[\\\\/:*?\"<>|]", "_") + ".epub";
+                android.net.Uri savedUri = saveToDownloadsAndMediaStore(epubFile, fileName);
+                String savedPath = (savedUri != null) ? savedUri.toString() : epubFile.getAbsolutePath();
+
+                // DB に登録
+                DaisyBookInfo updatedInfo = new DaisyBookInfo(
+                        mDaisyBook.getId(), mDaisyBook.getTitle(),
+                        savedPath,
+                        mDaisyBook.getAuthor(), mDaisyBook.getPublisher(),
+                        mDaisyBook.getDate(), mDaisyBook.getSort());
+                mSql.addOrReplaceDaisyBook(updatedInfo, Constants.TYPE_DOWNLOADED_BOOK);
+                DaisyBookUtil.addRecentBookToSQLite(updatedInfo,
+                        Constants.NUMBER_OF_RECENTBOOK_DEFAULT, mSql);
+
+                // 一時ファイル削除
+                epubFile.delete();
+                epubFile = null;
+
+                // ダウンロード完了通知（タップで書籍を開く）
+                showDownloadCompleteNotification(fileName, savedUri);
+
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    Toast.makeText(DaisyReaderDownloadBooks.this,
+                            getString(R.string.message_download_complete), Toast.LENGTH_SHORT).show();
+                    Intent downloaded = new Intent(DaisyReaderDownloadBooks.this,
+                            DaisyReaderDownloadedBooks.class);
+                    startActivity(downloaded);
+                });
+            } catch (Exception e) {
+                if (epubFile != null) {
                     epubFile.delete();
-
-                    // ダウンロード完了通知（タップで書籍を開く）
-                    showDownloadCompleteNotification(fileName, savedUri);
-
+                }
+                if (downloadProgress.isCancelled()) {
+                    Log.i("ChattyLibDownload", "Download cancelled");
+                    org.androiddaisyreader.utils.LogFile.d("ChattyLibDownload",
+                            "Download cancelled: bookId=" + bookId);
                     runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        String message = getString(R.string.sapie_download_canceled);
                         Toast.makeText(DaisyReaderDownloadBooks.this,
-                                getString(R.string.message_download_complete), Toast.LENGTH_SHORT).show();
-                        Intent downloaded = new Intent(DaisyReaderDownloadBooks.this,
-                                DaisyReaderDownloadedBooks.class);
-                        startActivity(downloaded);
+                                message, Toast.LENGTH_LONG).show();
+                        speakText(message);
+                    });
+                } else {
+                    Log.e("ChattyLibDownload", "Download failed", e);
+                    org.androiddaisyreader.utils.LogFile.e("ChattyLibDownload", "Download failed", e);
+                    String errorMessage = (e.getMessage() != null && e.getMessage().contains("読むことができません"))
+                            ? getString(R.string.chattylib_error_not_readable)
+                            : getString(R.string.error_cannot_dowload);
+                    final String finalMessage = errorMessage;
+                    final Map<String, String> extras = createDownloadErrorExtras("chattylib", null, 0, e);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        speakText(finalMessage);
+                        showErrorWithLogSend(finalMessage, e, extras);
                     });
                 }
-            } catch (Exception e) {
-                Log.e("ChattyLibDownload", "Download failed", e);
-                org.androiddaisyreader.utils.LogFile.e("ChattyLibDownload", "Download failed", e);
-                String errorMessage = (e.getMessage() != null && e.getMessage().contains("読むことができません"))
-                        ? getString(R.string.chattylib_error_not_readable)
-                        : getString(R.string.error_cannot_dowload);
-                final String finalMessage = errorMessage;
-                final Map<String, String> extras = createDownloadErrorExtras("chattylib", null, 0, e);
-                runOnUiThread(() -> {
-                    speakText(finalMessage);
-                    showErrorWithLogSend(finalMessage, e, extras);
-                });
+            } finally {
+                activeChattyClient = null;
+                if (client != null) {
+                    try {
+                        client.close();
+                    } catch (Exception ignored) {
+                        // クローズ失敗は無視
+                    }
+                }
+                deleteDirectory(tempDir);
+                chattyDownloading.set(false);
+                downloadProgress.hide();
             }
         });
+    }
+
+    /** ChattyLib ダウンロードのキャンセル。実行中の通信を中断する。UI スレッドから呼ぶ。 */
+    private void cancelChattyDownload() {
+        if (!downloadProgress.beginCancel()) {
+            return;
+        }
+        ChattyLibraryClient client = activeChattyClient;
+        if (client != null) {
+            client.cancelDownload();
+        }
     }
 
     /**
