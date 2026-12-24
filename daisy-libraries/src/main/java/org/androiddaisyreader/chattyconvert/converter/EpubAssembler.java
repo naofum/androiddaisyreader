@@ -3,6 +3,7 @@ package org.androiddaisyreader.chattyconvert.converter;
 import nl.siegmann.epublib.domain.Author;
 import nl.siegmann.epublib.domain.Book;
 import nl.siegmann.epublib.domain.Date;
+import nl.siegmann.epublib.domain.FileResource;
 import nl.siegmann.epublib.domain.Identifier;
 import nl.siegmann.epublib.domain.Metadata;
 import nl.siegmann.epublib.domain.Resource;
@@ -16,7 +17,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -143,7 +143,7 @@ public class EpubAssembler {
             for (File file : listFiles(cssDir)) {
                 String href = "css/" + file.getName();
                 data.getCssFiles().add(href);
-                book.getResources().add(new Resource(file.getName(), Files.readAllBytes(file.toPath()),
+                book.getResources().add(new FileResource(file.getName(), file,
                         href, MediatypeService.CSS, StandardCharsets.UTF_8.name()));
             }
         }
@@ -156,7 +156,7 @@ public class EpubAssembler {
                 }
                 String href = "images/" + file.getName();
                 data.getImageFiles().add(href);
-                book.getResources().add(new Resource(file.getName(), Files.readAllBytes(file.toPath()),
+                book.getResources().add(new FileResource(file.getName(), file,
                         href, determineImageMediaType(file.getName()), null));
             }
         }
@@ -166,7 +166,7 @@ public class EpubAssembler {
             for (File file : listFiles(soundsDir)) {
                 String href = "sounds/" + file.getName();
                 data.getSoundFiles().add(href);
-                book.getResources().add(new Resource(file.getName(), Files.readAllBytes(file.toPath()),
+                book.getResources().add(new FileResource(file.getName(), file,
                         href, MediatypeService.MP3, null));
             }
         }
@@ -181,8 +181,8 @@ public class EpubAssembler {
             return;
         }
         String href = data.getCoverImage();
-        Resource cover = new Resource("cover", Files.readAllBytes(coverFile.toPath()),
-                href, MediatypeService.determineMediaType(coverFile.getName()), null);
+        Resource cover = new FileResource("cover", coverFile, href,
+                MediatypeService.determineMediaType(coverFile.getName()), null);
         cover.setProperties("cover-image");
         book.setCoverImage(cover);
     }

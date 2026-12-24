@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -47,6 +48,8 @@ class ChattyEpubConverterTest {
             assertNotNull(zip.getEntry("OEBPS/images/image00001.jpg"));
             assertNotNull(zip.getEntry("OEBPS/sounds/sound00001.mp3"));
             assertNotNull(zip.getEntry("OEBPS/sounds/sound00011.mp3"));
+            assertArrayEquals(new byte[]{0x49, 0x44, 0x33},
+                    readEntryBytes(zip, "OEBPS/sounds/sound00001.mp3"));
 
             String opf = readEntry(zip, "OEBPS/content.opf");
             assertTrue(opf.contains("version=\"3.0\""), "OPF must be EPUB3");
@@ -123,11 +126,14 @@ class ChattyEpubConverterTest {
     }
 
     private static String readEntry(ZipFile zip, String name) throws IOException {
+        return new String(readEntryBytes(zip, name), StandardCharsets.UTF_8);
+    }
+
+    private static byte[] readEntryBytes(ZipFile zip, String name) throws IOException {
         ZipEntry entry = zip.getEntry(name);
         assertNotNull(entry, "zip entry must exist: " + name);
         try (InputStream in = zip.getInputStream(entry)) {
-            byte[] bytes = in.readAllBytes();
-            return new String(bytes, StandardCharsets.UTF_8);
+            return in.readAllBytes();
         }
     }
 }
