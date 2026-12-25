@@ -264,6 +264,8 @@ public class Constants {
     /** 読み上げ速度設定キー（オーディオなし書籍のTTS用） 0.5〜3.0 */
     public static final String TTS_READ_ALOUD_SPEED = "ttsReadAloudSpeed";
     public static final float TTS_SPEED_DEFAULT = 1.0f;
+    /** 旧かなづかいをTTS読み上げ用に現代かなづかいへ変換する設定キー */
+    public static final String TTS_KYUKANA_ENABLED = "ttsKyukanaEnabled";
 
     /** ルビ表示モード設定キー: "ruby"=ルビを使用, "base"=底字を使用 */
     public static final String RUBY_DISPLAY_MODE = "rubyDisplayMode";

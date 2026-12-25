@@ -108,6 +108,7 @@
     <string name="tts_read_aloud_language">Read Aloud Language</string>
     <string name="tts_language_default">Device Default</string>
     <string name="tts_read_aloud_speed">Playback Speed</string>
+    <string name="tts_kyukana_enabled">Convert old kana usage to modern kana for text-to-speech</string>
     <string name="loading_book">Opening book…</string>
     <string name="scan_folder_prompt">Select a folder to scan for DAISY books</string>
     <string name="scan_select_folder">Select Folder</string>
@@ -175,7 +176,7 @@
     <string name="submenu_privacy_policy">Privacy Policy</string>
     <string name="submenu_license">License</string>
     <string name="privacy_policy_text">This application (DaisyBook Reader) handles user information according to the following policy.\n\n1. Information collected\nIn principle, this application does not collect personal information.\nOnly when you use the \u201cSend log\u201d feature, device information (model, OS version), app version, and error logs are sent to the developer\u0027s email address for troubleshooting.\n\n2. Handling of credentials\nSapie Library and ChattyLib IDs and passwords are stored only on the device in encrypted form and are never sent externally.\n\n3. Third-party provision\nCollected information is not provided to third parties.\n\n4. Contact\nFor inquiries regarding this policy, please contact naofum@gmail.com.</string>
-    <string name="license_text">This application uses the following open source software:\n\n\u2022 OkHttp (Apache License 2.0)\n\u2022 jsoup (MIT License)\n\u2022 PDFBox / PdfBox-Android (Apache License 2.0)\n\u2022 JLayer (LGPL)\n\u2022 SLF4J (MIT License)\n\u2022 epublib (LGPL 3.0)\n\u2022 Apache Commons IO (Apache License 2.0)\n\u2022 Apache Commons Lang (Apache License 2.0)\n\u2022 AndroidX (Apache License 2.0)\n\u2022 Material Components (Apache License 2.0)\n\u2022 Android Directory Chooser (Apache License 2.0)\n\nThis application itself is licensed under GPLv3.\nPlease refer to the respective license terms of each library.</string>
+    <string name="license_text">This application uses the following open source software:\n\n\u2022 OkHttp (Apache License 2.0)\n\u2022 jsoup (MIT License)\n\u2022 PDFBox / PdfBox-Android (Apache License 2.0)\n\u2022 JLayer (LGPL)\n\u2022 SLF4J (MIT License)\n\u2022 epublib (LGPL 3.0)\n\u2022 Apache Commons IO (Apache License 2.0)\n\u2022 Apache Commons Lang (Apache License 2.0)\n\u2022 AndroidX (Apache License 2.0)\n\u2022 Material Components (Apache License 2.0)\n\u2022 Android Directory Chooser (Apache License 2.0)\n\u2022 kyukana (Apache License 2.0; Copyright 2026 Naofumi Fukue)\n\u2022 mto / kkh dictionary data (BSD-2-Clause License; Copyright (c) 2014-2022, 奈幾乃 / Copyright (c) 2014-2026, 奈幾乃(uakms) / Copyright (c) 2024-2026, jn-njjp)\n\nThis application itself is licensed under GPLv3.\nPlease refer to the respective license terms of each library.</string>
 
     <!-- Help -->
     <string name="help_title">Help</string>

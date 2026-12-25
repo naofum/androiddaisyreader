@@ -86,7 +86,11 @@ public abstract class DaisyEbookReaderBaseModeActivity extends DaisyEbookReaderB
         }
         isFormat202 = DaisyBookUtil.findDaisyFormat(mPath, getApplicationContext()) == Constants.DAISY_202_FORMAT;
         baseMode = new DaisyEbookReaderBaseMode(mPath, this);
-        presenter = new ReaderPresenter(this, baseMode, mSql, mPath, isFormat202, dbExecutor);
+        boolean kyukanaEnabled = android.preference.PreferenceManager
+                .getDefaultSharedPreferences(getApplicationContext())
+                .getBoolean(Constants.TTS_KYUKANA_ENABLED, true);
+        presenter = new ReaderPresenter(this, baseMode, mSql, mPath, isFormat202, dbExecutor,
+                kyukanaEnabled);
     }
 
     // ========================================================================

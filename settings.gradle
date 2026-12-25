@@ -22,6 +22,9 @@ dependencyResolutionManagement {
         maven {
             url 'https://guardian.github.io/maven/repo-releases'
         }
+        maven {
+            url 'https://jitpack.io'
+        }
     }
 }
 

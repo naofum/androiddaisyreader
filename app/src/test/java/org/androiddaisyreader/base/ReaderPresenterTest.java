@@ -419,6 +419,54 @@ public class ReaderPresenterTest {
         verify(mockView).showPausedState();
     }
 
+    @Test
+    public void startReadAloud_oldKanaBook_convertsTtsTextButKeepsDisplayText() throws Exception {
+        Section mockSection = mock(Section.class);
+        when(mockSection.getHref()).thenReturn("section1.smil#text1");
+        when(mockNavigator.hasNext()).thenReturn(true);
+        when(mockNavigator.hasPrevious()).thenReturn(true);
+        when(mockNavigator.next()).thenReturn(mockSection);
+        when(mockNavigator.previous()).thenReturn(mockSection);
+
+        StringBuilder oldTextBuilder = new StringBuilder();
+        String oldUnit = "私はさう思ひますが彼は違ふと言つてゐました";
+        for (int i = 0; i < 6; i++) {
+            oldTextBuilder.append(oldUnit);
+        }
+        String oldText = oldTextBuilder.toString();
+
+        Part mockPart = mock(Part.class);
+        Snippet mockSnippet = mock(Snippet.class);
+        when(mockSnippet.getText()).thenReturn(oldText);
+        List<Snippet> snippets = new ArrayList<>();
+        snippets.add(mockSnippet);
+        when(mockPart.getSnippets()).thenReturn(snippets);
+        when(mockPart.getAudioElements()).thenReturn(new ArrayList<>());
+        when(mockBaseMode.getPartsFromSection(any(Section.class), anyString(), anyBoolean()))
+                .thenReturn(new Part[]{mockPart});
+
+        presenter = new ReaderPresenter(mockView, mockBaseMode, mockSql, TEST_PATH, true);
+        presenter.setBook(mockBook);
+        presenter.setNavigator(mockNavigator);
+        presenter.setNavigatorOfTableContents(mockNavigator);
+        presenter.setPlayer(mockPlayer);
+        presenter.setAudioPlayerController(mockAudioPlayer);
+        presenter.onNavigationNext(mockSection);
+
+        presenter.startReadAloud();
+
+        org.mockito.ArgumentCaptor<String> captor =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(mockView).speakSentence(captor.capture(), eq(0));
+        String spoken = captor.getValue();
+        assertTrue(spoken.contains("そう思いますが"));
+        assertTrue(spoken.contains("違うと言っていました"));
+        assertFalse(spoken.contains("さう思ひますが"));
+        // 表示・ハイライト用の一覧は原文のまま
+        assertTrue(presenter.getListStringText().get(0).contains("さう思ひますが"));
+        assertEquals(spoken, presenter.getListTtsText().get(0));
+    }
+
     // ========================================================================
     // ヘルパーメソッド（Audio付き）
     // ========================================================================

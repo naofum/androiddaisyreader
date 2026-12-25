@@ -43,6 +43,8 @@ dependencies {
     implementation project(':daisy-engine')
     implementation project(':daisy-libraries')
     implementation project(':daisy-dodp')
+    // 旧かなづかい（歴史的仮名遣い）をTTS読み上げ用に現代かなづかいへ変換する
+    implementation 'com.github.naofum:kyukana:0.1.2'
     implementation libs.option
     implementation libs.commons.io.v27
     implementation libs.commons.lang3.v39

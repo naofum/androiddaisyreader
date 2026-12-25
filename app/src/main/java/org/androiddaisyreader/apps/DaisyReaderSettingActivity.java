@@ -120,6 +120,8 @@ public class DaisyReaderSettingActivity extends DaisyEbookReaderBaseActivity {
         // TTS言語・速度設定はTTS初期化完了後に構築する（onInitで呼ばれる）
         // setting TTS read aloud speed (TTS不要なのでここで設定)
         settingTtsSpeed();
+        // old kana usage -> modern kana conversion for TTS (default on)
+        settingKyukana();
         // setting ruby display mode
         settingRubyMode();
         // setting scan folder (SAF)
@@ -422,6 +424,22 @@ public class DaisyReaderSettingActivity extends DaisyEbookReaderBaseActivity {
                 mEditor.putFloat(Constants.TTS_READ_ALOUD_SPEED, speed);
                 mEditor.apply();
             }
+        });
+    }
+
+    /**
+     * 旧かなづかいをTTS読み上げ用に現代かなづかいへ変換する設定。
+     */
+    private void settingKyukana() {
+        ToggleButton toggleKyukana = findViewById(R.id.toggleKyukana);
+        if (toggleKyukana == null) {
+            return;
+        }
+        boolean enabled = mPreferences.getBoolean(Constants.TTS_KYUKANA_ENABLED, true);
+        toggleKyukana.setChecked(enabled);
+        toggleKyukana.setOnClickListener(v -> {
+            mEditor.putBoolean(Constants.TTS_KYUKANA_ENABLED, toggleKyukana.isChecked());
+            mEditor.apply();
         });
     }
 

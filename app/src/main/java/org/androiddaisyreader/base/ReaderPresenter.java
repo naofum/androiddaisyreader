@@ -62,6 +62,10 @@ public class ReaderPresenter {
 
     // --- セクションデータ ---
     private List<String> listStringText = new ArrayList<>();
+    /** TTSへ渡す文（旧かなづかいの場合は現代かなづかいへ変換済み。表示には使わない） */
+    private List<String> listTtsText = new ArrayList<>();
+    private final KyukanaTtsHelper kyukanaTts;
+    private final StringBuilder kyukanaSample = new StringBuilder();
     private List<Integer> listTimeBegin = new ArrayList<>();
     private List<Integer> listTimeEnd = new ArrayList<>();
     private Map<String, List<Integer>> hashMapBegin = new LinkedHashMap<>();
@@ -71,18 +75,26 @@ public class ReaderPresenter {
 
     public ReaderPresenter(ReaderView view, DaisyEbookReaderBaseMode baseMode,
                            SQLiteCurrentInformationHelper sql, String path, boolean isFormat202) {
-        this(view, baseMode, sql, path, isFormat202, null);
+        this(view, baseMode, sql, path, isFormat202, null, true);
     }
 
     public ReaderPresenter(ReaderView view, DaisyEbookReaderBaseMode baseMode,
                            SQLiteCurrentInformationHelper sql, String path, boolean isFormat202,
                            java.util.concurrent.ExecutorService dbExecutor) {
+        this(view, baseMode, sql, path, isFormat202, dbExecutor, true);
+    }
+
+    public ReaderPresenter(ReaderView view, DaisyEbookReaderBaseMode baseMode,
+                           SQLiteCurrentInformationHelper sql, String path, boolean isFormat202,
+                           java.util.concurrent.ExecutorService dbExecutor,
+                           boolean kyukanaEnabled) {
         this.view = view;
         this.baseMode = baseMode;
         this.sql = sql;
         this.path = path;
         this.isFormat202 = isFormat202;
         this.dbExecutor = dbExecutor;
+        this.kyukanaTts = new KyukanaTtsHelper(kyukanaEnabled);
     }
 
     private final java.util.concurrent.ExecutorService dbExecutor;
@@ -124,6 +136,7 @@ public class ReaderPresenter {
     public boolean isPlaying() { return isPlaying; }
     public void setPlaying(boolean playing) { this.isPlaying = playing; }
     public List<String> getListStringText() { return listStringText; }
+    public List<String> getListTtsText() { return listTtsText; }
     public List<Integer> getListTimeBegin() { return listTimeBegin; }
     public List<Integer> getListTimeEnd() { return listTimeEnd; }
     public Map<String, List<Integer>> getHashMapBegin() { return hashMapBegin; }
@@ -197,6 +210,7 @@ public class ReaderPresenter {
             initAudioPlayer(path);
             navigatorOfTableContents = createNavigator(book);
             navigator = navigatorOfTableContents;
+            prepareKyukanaFromBook();
         } catch (PrivateException ex) {
             if (!view.isActivityFinishing()) {
                 view.showErrorDialog(ex);
@@ -576,12 +590,125 @@ public class ReaderPresenter {
 
     /**
      * 現在のセンテンスを読み上げる。
+     * 旧かなづかいの書籍では、画面表示用の原文ではなくTTS用に変換した文を渡す。
      */
     private void speakCurrentSentence() {
         if (!isReadAloudMode) return;
         if (positionSentence >= listStringText.size()) return;
         view.highlightSentence(positionSentence);
-        view.speakSentence(listStringText.get(positionSentence), positionSentence);
+        String ttsText = listStringText.get(positionSentence);
+        if (listTtsText != null && positionSentence < listTtsText.size()) {
+            ttsText = listTtsText.get(positionSentence);
+        }
+        view.speakSentence(ttsText, positionSentence);
+    }
+
+    // ========================================================================
+    // 旧かなづかい→現代かなづかい変換（TTS読み上げ用）
+    // ========================================================================
+
+    /**
+     * 書籍の先頭から最大2000文字を集めて旧かなづかいの判定を行う。
+     * 判定結果はこのPresenter（読書セッション）の間保持する。
+     */
+    private void prepareKyukanaFromBook() {
+        if (kyukanaTts == null || !kyukanaTts.isEnabled() || kyukanaTts.isPrepared()) {
+            return;
+        }
+        if (book == null) {
+            return;
+        }
+        StringBuilder sample = new StringBuilder();
+        List<? extends Navigable> sections = book.getChildren();
+        if (sections != null) {
+            for (Navigable child : sections) {
+                if (sample.length() >= KyukanaTtsHelper.SAMPLE_LENGTH) {
+                    break;
+                }
+                if (!(child instanceof Section)) {
+                    continue;
+                }
+                try {
+                    Part[] parts = baseMode.getPartsFromSection((Section) child, path, isFormat202);
+                    appendPartsToSample(sample, parts);
+                } catch (Exception e) {
+                    android.util.Log.w("KyukanaTts", "failed to load section for kana sample", e);
+                }
+            }
+        }
+        if (sample.length() > 0) {
+            appendSampleText(kyukanaSample, sample.toString());
+            if (kyukanaSample.length() >= KyukanaTtsHelper.MIN_SAMPLE_LENGTH) {
+                kyukanaTts.prepareFromSample(kyukanaSample);
+            }
+        }
+    }
+
+    private void appendPartsToSample(StringBuilder sample, Part[] parts) {
+        if (parts == null) {
+            return;
+        }
+        for (Part part : parts) {
+            if (sample.length() >= KyukanaTtsHelper.SAMPLE_LENGTH) {
+                return;
+            }
+            if (part == null || part.getSnippets() == null) {
+                continue;
+            }
+            for (Snippet snippet : part.getSnippets()) {
+                if (sample.length() >= KyukanaTtsHelper.SAMPLE_LENGTH) {
+                    return;
+                }
+                if (snippet != null) {
+                    appendSampleText(sample, snippet.getText());
+                }
+            }
+        }
+    }
+
+    /**
+     * 現在のセクションの本文をTTS用に変換する。
+     * まだ判定できていない場合は、現在の本文をサンプルに追加して判定を試みる。
+     */
+    private void prepareKyukanaForCurrentSection() {
+        if (kyukanaTts == null || !kyukanaTts.isEnabled()) {
+            listTtsText = listStringText;
+            return;
+        }
+        if (!kyukanaTts.isPrepared()) {
+            for (String text : listStringText) {
+                appendSampleText(kyukanaSample, text);
+                if (kyukanaSample.length() >= KyukanaTtsHelper.SAMPLE_LENGTH) {
+                    break;
+                }
+            }
+            if (kyukanaSample.length() >= KyukanaTtsHelper.MIN_SAMPLE_LENGTH) {
+                kyukanaTts.prepareFromSample(kyukanaSample);
+            }
+        }
+        listTtsText = kyukanaTts.convertAllForTts(listStringText);
+    }
+
+    private static void appendSampleText(StringBuilder sample, String text) {
+        if (text == null || sample.length() >= KyukanaTtsHelper.SAMPLE_LENGTH) {
+            return;
+        }
+        String normalized = text.replaceAll("\\s+", " ").trim();
+        if (normalized.isEmpty()) {
+            return;
+        }
+        if (sample.length() > 0) {
+            sample.append(' ');
+        }
+        int remaining = KyukanaTtsHelper.SAMPLE_LENGTH - sample.length();
+        if (remaining <= 0) {
+            return;
+        }
+        if (normalized.length() > remaining) {
+            sample.append(normalized, 0, remaining);
+        } else {
+            sample.append(normalized);
+        }
     }
 
     /**
@@ -730,6 +857,9 @@ public class ReaderPresenter {
             hashMapBegin.put(fileName, listClipBegin);
             hashMapEnd.put(fileName, listClipEnd);
         }
+
+        // TTS読み上げ用の文を準備（表示用の listStringText は原文のまま）
+        prepareKyukanaForCurrentSection();
 
         // DAISY30: オーディオリスト構築
         if (!isFormat202) {
