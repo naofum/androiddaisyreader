@@ -40,6 +40,14 @@ public class Epub3MediaOverlaySectionTest {
     }
 
     @Test
+    public void legacyDivIdMediaOverlayEpubCreatesSection() throws Exception {
+        Path epub = newTempEpub();
+        writeEpub(epub, false, true);
+
+        assertEpub(epub, "smil/index.smil#s001_0001");
+    }
+
+    @Test
     public void multiChapterEpubCreatesSectionPerChapter() throws Exception {
         Path epub = newTempEpub();
         writeMultiChapterEpub(epub);
@@ -95,9 +103,18 @@ public class Epub3MediaOverlaySectionTest {
     }
 
     private void writeEpub(Path epub, boolean withHeadingId) throws Exception {
+        writeEpub(epub, withHeadingId, false);
+    }
+
+    private void writeEpub(Path epub, boolean withHeadingId, boolean legacyDivId) throws Exception {
         String heading = withHeadingId
                 ? "<h1 id=\"title\">音声版広報</h1>\n"
                 : "<h1>音声版広報</h1>\n";
+        String bodyText = legacyDivId
+                ? "<div class=\"article-body\" id=\"s001_0001\"><p>1面</p></div>\n"
+                + "<div class=\"article-body\" id=\"s002_0001\"><p>2面</p></div>\n"
+                : "<p><span id=\"s001_0001\">1面</span></p>\n"
+                + "<p><span id=\"s002_0001\">2面</span></p>\n";
 
         try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(epub.toFile()))) {
             addEntry(zip, "mimetype", "application/epub+zip".getBytes(StandardCharsets.US_ASCII));
@@ -133,8 +150,7 @@ public class Epub3MediaOverlaySectionTest {
                             + "<head><title>音声版広報</title></head>\n"
                             + "<body>\n"
                             + heading
-                            + "<p><span id=\"s001_0001\">1面</span></p>\n"
-                            + "<p><span id=\"s002_0001\">2面</span></p>\n"
+                            + bodyText
                             + "</body>\n</html>\n").getBytes(StandardCharsets.UTF_8));
             addEntry(zip, "OEBPS/nav.xhtml",
                     ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"

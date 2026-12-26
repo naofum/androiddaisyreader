@@ -7,7 +7,9 @@ import org.xml.sax.helpers.DefaultHandler;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,11 +18,10 @@ import static org.androiddaisyreader.model.XmlUtilities.mapUnsupportedEncoding;
 import static org.androiddaisyreader.model.XmlUtilities.obtainEncodingStringFromInputStream;
 
 public class Xml31Specification extends DefaultHandler {
-    private XmlModel model;
     private List<XmlModel> listModel = new ArrayList<XmlModel>();
     private static final int NUM_LEVELS_AVAILABLE_IN_DAISY202 = 6;
     private Element current;
-    private StringBuilder buffer = new StringBuilder();
+    private final Deque<TextContainer> containerStack = new ArrayDeque<TextContainer>();
 
     public Xml31Specification() {
     }
@@ -28,6 +29,7 @@ public class Xml31Specification extends DefaultHandler {
     private enum Element {
         H1, H2, H3, H4, H5, H6, SENT, LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6,
         SPAN, CONVERTITLE, DOCTITLE, BODY;
+
         @Override
         public String toString() {
             return this.name().toLowerCase();
@@ -54,6 +56,17 @@ public class Xml31Specification extends DefaultHandler {
         levelMap.put(Element.BODY, 1);
     }
 
+    private static class TextContainer {
+        final Element element;
+        final XmlModel model;
+        final StringBuilder buffer = new StringBuilder();
+
+        TextContainer(Element element, XmlModel model) {
+            this.element = element;
+            this.model = model;
+        }
+    }
+
     @Override
     public void startElement(String uri, String localName, String name, Attributes attributes) {
         current = elementMap.get(ParserUtilities.getName(localName, name));
@@ -61,68 +74,48 @@ public class Xml31Specification extends DefaultHandler {
             return;
         }
 
-        switch (current) {
-        case LEVEL1:
-        case LEVEL2:
-        case LEVEL3:
-        case LEVEL4:
-        case LEVEL5:
-        case LEVEL6:
-        case BODY:
-            handleStartOfHeading(current, attributes);
-            break;
-        case H1:
-        case H2:
-        case H3:
-        case H4:
-        case H5:
-        case H6:
-        case CONVERTITLE:
-//        case DOCTITLE:
-            buffer.setLength(0);
-            addSmilHref(attributes);
-            break;
-        case SENT:
-            handleStartOfSend(attributes);
-            break;
-        case SPAN:
-            buffer.setLength(0);
-            handleStartOfSend(attributes);
-//            addSmilHref(attributes);
-            break;
-        default:
-            // do nothing for now for unmatched elements
-            break;
+        if (!isTextContainer(current)) {
+            return;
         }
-    }
 
-    private void handleStartOfHeading(Element heading, Attributes attributes) {
         String id = getId(attributes);
-        int level = levelMap.get(heading);
-        model = new XmlModel();
-        model.setId(id);
-        model.setLevel(level);
-
-    }
-
-    private void addSmilHref(Attributes attributes) {
-        String smilHref = getSmilHref(attributes);
-        if (model != null && model.getId() == null) {
-            model.setSmilHref(smilHref);
-            model.setId(getId(attributes));
+        // セクション／テキスト断片として参照できるよう、IDを持つ要素を追跡する。
+        // IDを持たない span / p / div も開始・終了の対応を保つため積み、
+        // テキストは直近のID付きコンテナへ集約する。
+        XmlModel model = null;
+        if (id != null && !id.isEmpty()) {
+            model = new XmlModel();
+            model.setId(id);
+            Integer level = levelMap.get(current);
+            model.setLevel(level != null ? level : 0);
+            String smilref = getSmilHref(attributes);
+            if (smilref != null) {
+                model.setSmilHref(smilref);
+            }
         }
+        containerStack.push(new TextContainer(current, model));
     }
 
-    private void handleStartOfSend(Attributes attributes) {
-        String id = getId(attributes);
-        model = new XmlModel();
-        model.setId(id);
-    }
-
-    private void _handleStartOfSend(Attributes attributes) {
-        if (model != null && model.getSmilHref() == null) {
-            model.setSmilHref(getSmilHref(attributes));
-            model.setId(getId(attributes));
+    private static boolean isTextContainer(Element element) {
+        switch (element) {
+            case H1:
+            case H2:
+            case H3:
+            case H4:
+            case H5:
+            case H6:
+            case SENT:
+            case LEVEL1:
+            case LEVEL2:
+            case LEVEL3:
+            case LEVEL4:
+            case LEVEL5:
+            case LEVEL6:
+            case SPAN:
+            case CONVERTITLE:
+                return true;
+            default:
+                return false;
         }
     }
 
@@ -137,49 +130,27 @@ public class Xml31Specification extends DefaultHandler {
     @Override
     public void characters(char[] ch, int start, int length) throws SAXException {
         super.characters(ch, start, length);
-        buffer.append(ch, start, length);
+        for (TextContainer container : containerStack) {
+            if (container.model != null) {
+                container.buffer.append(ch, start, length);
+                break;
+            }
+        }
     }
 
     @Override
     public void endElement(String uri, String localName, String name) throws SAXException {
-
-        // add current element type to the book model.
         current = elementMap.get(ParserUtilities.getName(localName, name));
         if (current == null) {
             return;
         }
-
-        switch (current) {
-        case H1:
-        case H2:
-        case H3:
-        case H4:
-        case H5:
-        case H6:
-        case SPAN:
-            addText();
-            break;
-        case LEVEL1:
-        case LEVEL2:
-        case LEVEL3:
-        case LEVEL4:
-        case LEVEL5:
-        case LEVEL6:
-            break;
-        default:
-            break;
+        if (containerStack.isEmpty() || containerStack.peek().element != current) {
+            return;
         }
-    }
-
-    private void addText() {
-        // id が無いモデル（例: <h1> に id が無い場合のボディモデル）は
-        // SMIL で参照できないため、セクション候補として追加しない。
-        // 追加すると Opf31Specification が id=null のモデルを先頭に掴み、
-        // セクションが1件も生成されなくなる。
+        TextContainer container = containerStack.pop();
+        XmlModel model = container.model;
         if (model != null && model.getId() != null) {
-            if (model.getText() == null) {
-                model.setText(buffer.toString());
-            }
+            model.setText(container.buffer.toString());
             listModel.add(model);
         }
     }
@@ -192,7 +163,6 @@ public class Xml31Specification extends DefaultHandler {
         String encoding = obtainEncodingStringFromInputStream(contents);
         encoding = mapUnsupportedEncoding(encoding);
         return readFromStream(contents, encoding);
-
     }
 
     public static List<XmlModel> readFromStream(InputStream contents, String encoding)
@@ -202,8 +172,6 @@ public class Xml31Specification extends DefaultHandler {
             XMLReader saxParser = Smil.getSaxParser();
             saxParser.setContentHandler(specification);
             saxParser.parse(Smil.getInputSource(contents));
-//            contents.close();
-
         } catch (Exception e) {
             throw new IOException("Couldn't parse the xml file", e);
         } finally {

@@ -4,9 +4,13 @@ import org.xml.sax.Attributes;
 import org.xml.sax.SAXException;
 import org.xml.sax.XMLReader;
 import org.xml.sax.helpers.DefaultHandler;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.parser.Parser;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -124,10 +128,23 @@ public class Opf31Specification extends DefaultHandler {
 //        String smilId = manifestItem.get(getIdRef(attributes));
 //        String smilHref = manifestItem.get(smilId);
 //        String smilId = getIdRef(attributes);
-        String smilHref = manifestItem.get(id);
+        String xhtmlHref = manifestItem.get(id);
+        String smilHref = xhtmlHref;
         String smilId = manifestItem.get(id + "_ref");
         if (smilId != null && !smilId.isEmpty()) {
             smilHref = manifestItem.get(smilId);
+        }
+        if (model == null && smilHref != null && smilHref.endsWith(".smil")) {
+            // 本文側に h1-h6 / span の id がない旧形式の媒体オーバーレイEPUBでも、
+            // SMIL の text src が指す ID をセクションとして復元する。
+            String textId = findFirstSmilTextId(smilHref);
+            if (textId != null) {
+                model = new XmlModel();
+                model.setId(textId);
+                String title = findXhtmlTitle(xhtmlHref);
+                model.setText(title != null && !title.isEmpty() ? title : textId);
+                model.setLevel(0);
+            }
         }
         if (model != null && model.getId() != null) {
             model.setSmilHref(smilHref + "#" + model.getId());
@@ -151,6 +168,69 @@ public class Opf31Specification extends DefaultHandler {
 //                attachSectionToParent(tmp);
 //            }
 //        }
+    }
+
+    private String findFirstSmilTextId(String smilHref) {
+        InputStream contents = null;
+        try {
+            contents = bookContext.getResource(smilHref);
+            if (contents == null) {
+                return null;
+            }
+            String xml = new String(contents.readAllBytes(), StandardCharsets.UTF_8);
+            Document doc = Jsoup.parse(xml, "", Parser.xmlParser());
+            org.jsoup.nodes.Element text = doc.selectFirst("text[src]");
+            if (text == null) {
+                return null;
+            }
+            String src = text.attr("src");
+            int hash = src.indexOf('#');
+            if (hash >= 0 && hash + 1 < src.length()) {
+                return src.substring(hash + 1);
+            }
+        } catch (IOException ignored) {
+            // セクション復元に失敗した場合は従来どおりスキップする
+        } finally {
+            if (contents != null) {
+                try {
+                    contents.close();
+                } catch (IOException ignored) {
+                    // ignore
+                }
+            }
+        }
+        return null;
+    }
+
+    private String findXhtmlTitle(String xhtmlHref) {
+        if (xhtmlHref == null || xhtmlHref.isEmpty()) {
+            return null;
+        }
+        InputStream contents = null;
+        try {
+            contents = bookContext.getResource(xhtmlHref);
+            if (contents == null) {
+                return null;
+            }
+            String xml = new String(contents.readAllBytes(), StandardCharsets.UTF_8);
+            Document doc = Jsoup.parse(xml, "", Parser.xmlParser());
+            org.jsoup.nodes.Element heading = doc.selectFirst("h1, h2, h3, h4, h5, h6");
+            if (heading != null && !heading.text().trim().isEmpty()) {
+                return heading.text().trim();
+            }
+            String title = doc.title();
+            return title != null && !title.trim().isEmpty() ? title.trim() : null;
+        } catch (IOException ignored) {
+            return null;
+        } finally {
+            if (contents != null) {
+                try {
+                    contents.close();
+                } catch (IOException ignored) {
+                    // ignore
+                }
+            }
+        }
     }
 
     private void attachSectionToParent(XmlModel model) {

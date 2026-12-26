@@ -86,6 +86,7 @@ public class MyKohoEpubConverter {
 
             String xhtmlId = String.format(Locale.ROOT, "chapter_%04d", index);
             String xhtmlHref = String.format(Locale.ROOT, "chapter_%04d.xhtml", index);
+            String titleId = String.format(Locale.ROOT, "title_%04d", index);
             String spanId = String.format(Locale.ROOT, "s%03d_0001", index);
 
             // 画像リソースを登録
@@ -100,7 +101,7 @@ public class MyKohoEpubConverter {
                         image.getHref(), mediaType, null));
             }
 
-            String xhtmlContent = buildChapterXhtml(chapterTitle, article.getPublishedDate(),
+            String xhtmlContent = buildChapterXhtml(titleId, chapterTitle, article.getPublishedDate(),
                     article.getBodyHtml(), spanId);
             Resource xhtmlResource = new Resource(xhtmlId,
                     xhtmlContent.getBytes(StandardCharsets.UTF_8), xhtmlHref,
@@ -183,7 +184,7 @@ public class MyKohoEpubConverter {
         return MediatypeService.JPG;
     }
 
-    private String buildChapterXhtml(String title, String publishedDate,
+    private String buildChapterXhtml(String titleId, String title, String publishedDate,
                                      String bodyHtml, String spanId) {
         StringBuilder sb = new StringBuilder();
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -194,14 +195,19 @@ public class MyKohoEpubConverter {
                 .append(escapeXml(title)).append("</title></head>\n");
         sb.append("<body>\n");
         sb.append("<section class=\"chapter\" epub:type=\"chapter\">\n");
-        sb.append("<h1>").append(escapeXml(title)).append("</h1>\n");
+        // このアプリのEPUB3パーサーは h1-h6 / span / sent の id をセクションとして認識する。
+        // 見出しにidを付けて章タイトルを確定させ、本文はspanで囲んでメディアオーバーレイの参照先にする。
+        sb.append("<h1 id=\"").append(titleId).append("\">")
+                .append(escapeXml(title)).append("</h1>\n");
+        sb.append("<div class=\"article-body\">\n");
+        sb.append("<span id=\"").append(spanId).append("\">\n");
         if (!isBlank(publishedDate)) {
-            sb.append("<p class=\"published-date\">")
-                    .append(escapeXml(publishedDate)).append("</p>\n");
+            sb.append("<span class=\"published-date\">")
+                    .append(escapeXml(publishedDate)).append("</span><br/>\n");
         }
-        sb.append("<div class=\"article-body\" id=\"").append(spanId).append("\">\n");
         sb.append(bodyHtml != null ? bodyHtml : "");
-        sb.append("\n</div>\n");
+        sb.append("\n</span>\n");
+        sb.append("</div>\n");
         sb.append("</section>\n");
         sb.append("</body>\n</html>");
         return sb.toString();

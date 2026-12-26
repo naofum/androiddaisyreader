@@ -95,10 +95,12 @@ class MyKohoClientDownloadTest {
             assertTrue(opf.contains("北海道森町"));
 
             String chapter1 = readEntry(zip, "OEBPS/chapter_0001.xhtml");
+            assertTrue(chapter1.contains("<h1 id=\"title_0001\">"));
+            assertTrue(chapter1.contains("<span id=\"s001_0001\">"));
             assertTrue(chapter1.contains("最初の記事"));
             assertTrue(chapter1.contains("images/article_0001_img_0001.jpg"));
             assertTrue(chapter1.contains("本文1"));
-            assertTrue(!chapter1.contains("<script"));
+            assertFalse(chapter1.contains("<script"));
 
             String smil = readEntry(zip, "OEBPS/smil/chapter_0001.smil");
             assertTrue(smil.contains("../chapter_0001.xhtml#s001_0001"));
