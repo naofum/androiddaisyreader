@@ -184,8 +184,17 @@ public class MachiiroClient implements Closeable {
                 if (name.isEmpty()) {
                     continue;
                 }
+                Element prefDetails = anchor.closest("details.pref-details");
+                String prefecture = prefDetails != null ? prefDetails.attr("data-pref").trim() : "";
+                String fullName = anchor.attr("data-full-name").trim();
+                if (fullName.isEmpty()) {
+                    fullName = name;
+                }
                 seen.add(id);
-                result.add(new Municipality(id, name, href));
+                result.add(new Municipality(id, name, href, prefecture, fullName));
+            }
+            if (result.isEmpty()) {
+                throw new MachiiroException("自治体一覧を取得できませんでした");
             }
             logger.info("自治体: {}件", result.size());
             return result;

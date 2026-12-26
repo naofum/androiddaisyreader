@@ -117,7 +117,7 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
         View chattyCancelButton = findViewById(R.id.download_cancel_button);
         chattyCancelButton.setOnClickListener(v -> {
             if (handleClickItem(CLICK_ID_CHATTY_CANCEL)) {
-                cancelChattyDownload();
+                cancelActiveDownload();
             } else {
                 speakTextOnHandler(getString(R.string.sapie_download_cancel));
             }
@@ -655,8 +655,8 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
         });
     }
 
-    /** ChattyLib ダウンロードのキャンセル。実行中の通信を中断する。UI スレッドから呼ぶ。 */
-    private void cancelChattyDownload() {
+    /** 実行中のバックグラウンドダウンロードをキャンセルする。UI スレッドから呼ぶ。 */
+    private void cancelActiveDownload() {
         if (!downloadProgress.beginCancel()) {
             return;
         }
@@ -825,37 +825,46 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
     }
 
     /**
-     * MY広報紙からバックグラウンドでEPUBを生成する。
+     * MY広報紙の最新号をHTML記事から取得してEPUBを生成する。
      * URIフォーマット: mykoho://{地方公共団体コード}/{マイ広報紙自治体コード}
-     * PDF（pdfbox）と音声（jlayer）からEPUB3マルチメディアオーバーレイを作成する。
+     * 記事本文と画像をEPUBに格納し、音声リンクがある記事はメディアオーバーレイを追加する。
      */
     private void downloadFromMyKoho() {
         if (mDaisyBook == null) return;
         String bookPath = mDaisyBook.getPath();
         if (bookPath == null || !bookPath.startsWith("mykoho://")) return;
 
-        // "mykoho://{lgCode}/{myKohoCode}" からコードを抽出
         String[] parts = bookPath.replace("mykoho://", "").split("/");
         if (parts.length < 2) return;
-
         final String lgCode = parts[0];
         final String myKohoCode = parts[1];
+        if (!lgCode.matches("\\d{6}") || !myKohoCode.matches("\\d+")) {
+            Log.e("MyKohoDownload", "Invalid mykoho path: " + bookPath);
+            return;
+        }
 
+        downloadProgress.show();
         Toast.makeText(this, getString(R.string.message_downloading_file), Toast.LENGTH_SHORT).show();
         speakText(getString(R.string.message_downloading_file));
 
         final String bookTitle = mDaisyBook.getTitle();
         final String bookAuthor = mDaisyBook.getAuthor();
 
-        pagingExecutor.execute(() -> {
+        downloadExecutor.execute(() -> {
             final java.io.File tempDir = new java.io.File(getCacheDir(), "mykoho");
             try (MyKohoClient client = new MyKohoClient()) {
-                // 一時ディレクトリでダウンロード＋EPUB生成
-                if (!tempDir.exists()) tempDir.mkdirs();
+                deleteDirectory(tempDir);
+                if (!tempDir.exists() && !tempDir.mkdirs()) {
+                    throw new java.io.IOException("一時ディレクトリを作成できません: " + tempDir);
+                }
                 String safeTitle = bookTitle.replaceAll("[\\\\/:*?\"<>|]", "_");
                 String fileName = safeTitle + ".epub";
 
-                java.io.File epubFile = client.downloadEpub(lgCode, myKohoCode, tempDir);
+                java.io.File epubFile = client.downloadEpub(
+                        lgCode, myKohoCode, tempDir,
+                        downloadProgress::onProgress,
+                        downloadProgress::isCancelled);
+                downloadProgress.setFinalizing();
 
                 // Downloads フォルダーに保存 + MediaStore 登録
                 android.net.Uri savedUri = saveToDownloadsAndMediaStore(epubFile, fileName);
@@ -871,9 +880,6 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
                 DaisyBookUtil.addRecentBookToSQLite(updatedInfo,
                         Constants.NUMBER_OF_RECENTBOOK_DEFAULT, mSql);
 
-                // 一時ファイル削除
-                deleteDirectory(tempDir);
-
                 // ダウンロード完了通知
                 showDownloadCompleteNotification(fileName, savedUri);
 
@@ -888,19 +894,34 @@ public class DaisyReaderDownloadBooks extends DaisyEbookReaderBaseActivity {
                     startActivity(downloaded);
                 });
             } catch (Exception e) {
-                Log.e("MyKohoDownload", "Download failed", e);
-                org.androiddaisyreader.utils.LogFile.e("MyKohoDownload", "Download failed", e);
-                Map<String, String> extras = createDownloadErrorExtras("mykoho",
-                        "lgCode=" + lgCode + ",myKohoCode=" + myKohoCode, 0, e);
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-                    speakText(getString(R.string.error_cannot_dowload));
-                    showErrorWithLogSend(R.string.error_cannot_dowload, e, extras);
-                });
+                if (downloadProgress.isCancelled()) {
+                    Log.i("MyKohoDownload", "Download cancelled");
+                    org.androiddaisyreader.utils.LogFile.d("MyKohoDownload",
+                            "Download cancelled: lgCode=" + lgCode + ",myKohoCode=" + myKohoCode);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        String message = getString(R.string.sapie_download_canceled);
+                        Toast.makeText(DaisyReaderDownloadBooks.this, message, Toast.LENGTH_LONG).show();
+                        speakText(message);
+                    });
+                } else {
+                    Log.e("MyKohoDownload", "Download failed", e);
+                    org.androiddaisyreader.utils.LogFile.e("MyKohoDownload", "Download failed", e);
+                    Map<String, String> extras = createDownloadErrorExtras("mykoho",
+                            "lgCode=" + lgCode + ",myKohoCode=" + myKohoCode, 0, e);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        speakText(getString(R.string.error_cannot_dowload));
+                        showErrorWithLogSend(R.string.error_cannot_dowload, e, extras);
+                    });
+                }
             } finally {
                 deleteDirectory(tempDir);
+                downloadProgress.hide();
             }
         });
     }
