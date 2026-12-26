@@ -693,11 +693,15 @@ public class DaisyEbookReaderVisualModeActivity extends DaisyEbookReaderBaseMode
                     return;
                 }
                 // 前に戻る場合は検索開始位置をリセット
+                int searchFrom = mStartOfSentence;
                 if (line <= mLastHighlightedLine) {
-                    mStartOfSentence = 0;
+                    searchFrom = 0;
+                } else if (mLastHighlightedLine >= 0 && mNumberOfChar > 0) {
+                    // 同じ文言が章内に複数あっても前の文以降から探す
+                    searchFrom = mNumberOfChar;
                 }
                 mLastHighlightedLine = line;
-                mStartOfSentence = mFullTextOfBook.indexOf(mListStringText.get(line), mStartOfSentence);
+                mStartOfSentence = mFullTextOfBook.indexOf(mListStringText.get(line), searchFrom);
                 if (mStartOfSentence < 0) {
                     // テキストが見つからない場合、先頭から再検索
                     mStartOfSentence = mFullTextOfBook.indexOf(mListStringText.get(line));

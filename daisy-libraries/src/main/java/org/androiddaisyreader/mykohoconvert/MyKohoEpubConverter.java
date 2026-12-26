@@ -13,6 +13,11 @@ import nl.siegmann.epublib.domain.TOCReference;
 import nl.siegmann.epublib.epub.EpubWriter;
 import nl.siegmann.epublib.service.MediatypeService;
 import org.androiddaisyreader.util.Mp3Duration;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+import org.jsoup.nodes.Node;
+import org.jsoup.nodes.TextNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -21,14 +26,19 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * マイ広報紙の記事一覧からEPUB3を生成する。
  *
  * <p>1記事を1章とし、本文HTML（サニタイズ済み）と画像をXHTMLに格納する。
- * 記事に音声がある場合はMP3リソースとSMILメディアオーバーレイを追加する。</p>
+ * 本文は段落・改行・文単位でspanに分割し、記事に音声がある場合は
+ * 文字数比で音声区間（clipBegin/clipEnd）を割り当てたSMILメディアオーバーレイを追加する。</p>
  */
 public class MyKohoEpubConverter {
 
@@ -37,6 +47,14 @@ public class MyKohoEpubConverter {
     /** WebP画像用のメディアタイプ（epublib標準には未定義）。 */
     private static final MediaType WEBP =
             new MediaType("image/webp", ".webp", new String[]{".webp"});
+
+    private static final int MAX_SEGMENT_CHARS = 180;
+    private static final Set<String> BLOCK_TAGS = new HashSet<>(Arrays.asList(
+            "p", "div", "section", "article", "header", "footer", "aside", "nav",
+            "ul", "ol", "li", "dl", "dt", "dd", "table", "thead", "tbody", "tfoot",
+            "tr", "td", "th", "blockquote", "pre", "figure", "figcaption",
+            "h1", "h2", "h3", "h4", "h5", "h6", "hr", "main"
+    ));
 
     /**
      * 最新号と記事一覧からEPUBを生成する。
@@ -87,7 +105,6 @@ public class MyKohoEpubConverter {
             String xhtmlId = String.format(Locale.ROOT, "chapter_%04d", index);
             String xhtmlHref = String.format(Locale.ROOT, "chapter_%04d.xhtml", index);
             String titleId = String.format(Locale.ROOT, "title_%04d", index);
-            String spanId = String.format(Locale.ROOT, "s%03d_0001", index);
 
             // 画像リソースを登録
             for (MyKohoImage image : article.getImages()) {
@@ -101,10 +118,10 @@ public class MyKohoEpubConverter {
                         image.getHref(), mediaType, null));
             }
 
-            String xhtmlContent = buildChapterXhtml(titleId, chapterTitle, article.getPublishedDate(),
-                    article.getBodyHtml(), spanId);
+            ChapterContent chapter = buildChapter(titleId, chapterTitle,
+                    article.getPublishedDate(), article.getBodyHtml(), index);
             Resource xhtmlResource = new Resource(xhtmlId,
-                    xhtmlContent.getBytes(StandardCharsets.UTF_8), xhtmlHref,
+                    chapter.xhtml.getBytes(StandardCharsets.UTF_8), xhtmlHref,
                     MediatypeService.XHTML, StandardCharsets.UTF_8.name());
             book.getResources().add(xhtmlResource);
 
@@ -125,8 +142,8 @@ public class MyKohoEpubConverter {
 
                 String smilId = String.format(Locale.ROOT, "smil_%04d", index);
                 String smilHref = String.format(Locale.ROOT, "smil/chapter_%04d.smil", index);
-                String smilContent = buildChapterSmil(index, "../" + xhtmlHref, spanId,
-                        "../" + audioHref, durationSeconds);
+                String smilContent = buildChapterSmil(index, "../" + xhtmlHref,
+                        chapter.segments, "../" + audioHref, durationSeconds);
                 Resource smilResource = new Resource(smilId,
                         smilContent.getBytes(StandardCharsets.UTF_8), smilHref,
                         MediatypeService.SMIL, StandardCharsets.UTF_8.name());
@@ -184,8 +201,26 @@ public class MyKohoEpubConverter {
         return MediatypeService.JPG;
     }
 
-    private String buildChapterXhtml(String titleId, String title, String publishedDate,
-                                     String bodyHtml, String spanId) {
+    private ChapterContent buildChapter(String titleId, String title, String publishedDate,
+                                        String bodyHtml, int chapterIndex) {
+        List<TextSegment> segments = new ArrayList<>();
+        segments.add(new TextSegment(titleId, normalizeText(title)));
+
+        Document doc = Jsoup.parseBodyFragment(bodyHtml != null ? bodyHtml : "");
+        doc.outputSettings(new Document.OutputSettings()
+                .prettyPrint(false)
+                .syntax(Document.OutputSettings.Syntax.xml)
+                .charset(StandardCharsets.UTF_8));
+        Element body = doc.body();
+
+        int[] counter = {1};
+        String dateId = null;
+        if (!isBlank(publishedDate)) {
+            dateId = nextSpanId(chapterIndex, counter);
+            segments.add(new TextSegment(dateId, normalizeText(publishedDate)));
+        }
+        wrapTextRuns(body, chapterIndex, counter, segments);
+
         StringBuilder sb = new StringBuilder();
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         sb.append("<!DOCTYPE html>\n");
@@ -196,24 +231,167 @@ public class MyKohoEpubConverter {
         sb.append("<body>\n");
         sb.append("<section class=\"chapter\" epub:type=\"chapter\">\n");
         // このアプリのEPUB3パーサーは h1-h6 / span / sent の id をセクションとして認識する。
-        // 見出しにidを付けて章タイトルを確定させ、本文はspanで囲んでメディアオーバーレイの参照先にする。
+        // 見出しにidを付けて章タイトルを確定させ、本文は文・段落単位のspanに分割する。
         sb.append("<h1 id=\"").append(titleId).append("\">")
                 .append(escapeXml(title)).append("</h1>\n");
         sb.append("<div class=\"article-body\">\n");
-        sb.append("<span id=\"").append(spanId).append("\">\n");
-        if (!isBlank(publishedDate)) {
-            sb.append("<span class=\"published-date\">")
-                    .append(escapeXml(publishedDate)).append("</span><br/>\n");
+        if (dateId != null) {
+            sb.append("<p class=\"published-date\"><span id=\"").append(dateId).append("\">")
+                    .append(escapeXml(publishedDate.trim())).append("</span></p>\n");
         }
-        sb.append(bodyHtml != null ? bodyHtml : "");
-        sb.append("\n</span>\n");
-        sb.append("</div>\n");
+        sb.append(body.html());
+        sb.append("\n</div>\n");
         sb.append("</section>\n");
         sb.append("</body>\n</html>");
-        return sb.toString();
+        return new ChapterContent(sb.toString(), segments);
     }
 
-    private String buildChapterSmil(int index, String xhtmlHref, String spanId,
+    /**
+     * 本文DOMをブロック・改行・文単位に分割し、テキスト部分をID付きspanで包む。
+     */
+    private void wrapTextRuns(Element container, int chapterIndex, int[] counter,
+                              List<TextSegment> segments) {
+        List<Node> run = new ArrayList<>();
+        for (Node node : new ArrayList<>(container.childNodes())) {
+            if (node instanceof Element) {
+                Element element = (Element) node;
+                String tag = element.tagName().toLowerCase(Locale.ROOT);
+                if ("br".equals(tag)) {
+                    flushRun(run, chapterIndex, counter, segments);
+                    run.clear();
+                } else if (BLOCK_TAGS.contains(tag)) {
+                    flushRun(run, chapterIndex, counter, segments);
+                    run.clear();
+                    wrapTextRuns(element, chapterIndex, counter, segments);
+                } else {
+                    run.add(node);
+                }
+            } else if (node instanceof TextNode) {
+                run.add(node);
+            } else {
+                run.add(node);
+            }
+        }
+        flushRun(run, chapterIndex, counter, segments);
+    }
+
+    private void flushRun(List<Node> run, int chapterIndex, int[] counter,
+                          List<TextSegment> segments) {
+        if (run.isEmpty()) {
+            return;
+        }
+        boolean onlyText = true;
+        StringBuilder combined = new StringBuilder();
+        for (Node node : run) {
+            if (node instanceof TextNode) {
+                combined.append(((TextNode) node).getWholeText());
+            } else if (node instanceof Element) {
+                Element element = (Element) node;
+                if ("img".equalsIgnoreCase(element.tagName())) {
+                    onlyText = false;
+                } else if (!element.text().trim().isEmpty()) {
+                    onlyText = false;
+                    combined.append(element.text());
+                }
+            } else {
+                onlyText = false;
+            }
+        }
+
+        if (onlyText) {
+            String text = normalizeText(combined.toString());
+            if (text.isEmpty()) {
+                return;
+            }
+            Node first = run.get(0);
+            Node parent = first.parentNode();
+            if (!(parent instanceof Element)) {
+                return;
+            }
+            int insertIndex = first.siblingIndex();
+            for (Node node : run) {
+                node.remove();
+            }
+            List<String> chunks = splitTextIntoChunks(text);
+            for (String chunk : chunks) {
+                String id = nextSpanId(chapterIndex, counter);
+                Element span = new Element("span").attr("id", id);
+                span.text(chunk);
+                ((Element) parent).insertChildren(insertIndex++, Collections.singletonList(span));
+                segments.add(new TextSegment(id, chunk));
+            }
+            return;
+        }
+
+        String text = normalizeText(combined.toString());
+        if (text.isEmpty()) {
+            // 画像のみ等のインライン要素はspanで包まず元の位置に残す
+            return;
+        }
+        String id = nextSpanId(chapterIndex, counter);
+        Element span = new Element("span").attr("id", id);
+        Node first = run.get(0);
+        first.before(span);
+        for (Node node : run) {
+            span.appendChild(node);
+        }
+        segments.add(new TextSegment(id, text));
+    }
+
+    private static String nextSpanId(int chapterIndex, int[] counter) {
+        return String.format(Locale.ROOT, "s%03d_%04d", chapterIndex, counter[0]++);
+    }
+
+    private static List<String> splitTextIntoChunks(String text) {
+        List<String> result = new ArrayList<>();
+        int start = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '。' || c == '！' || c == '？' || c == '!' || c == '?') {
+                addChunk(result, text.substring(start, i + 1));
+                start = i + 1;
+            }
+        }
+        if (start < text.length()) {
+            addChunk(result, text.substring(start));
+        }
+        if (result.isEmpty() && !text.isEmpty()) {
+            addChunk(result, text);
+        }
+        return result;
+    }
+
+    private static void addChunk(List<String> out, String raw) {
+        String chunk = normalizeText(raw);
+        if (chunk.isEmpty()) {
+            return;
+        }
+        int index = 0;
+        while (index < chunk.length()) {
+            int end = Math.min(chunk.length(), index + MAX_SEGMENT_CHARS);
+            if (end < chunk.length()) {
+                int comma = Math.max(chunk.lastIndexOf('、', end - 1),
+                        chunk.lastIndexOf('，', end - 1));
+                if (comma > index + 20) {
+                    end = comma + 1;
+                }
+            }
+            String part = normalizeText(chunk.substring(index, end));
+            if (!part.isEmpty()) {
+                out.add(part);
+            }
+            index = end;
+        }
+    }
+
+    private static String normalizeText(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replaceAll("[ \\t\\r\\n\\f]+", " ").trim();
+    }
+
+    private String buildChapterSmil(int index, String xhtmlHref, List<TextSegment> segments,
                                     String audioHref, double durationSeconds) {
         StringBuilder sb = new StringBuilder();
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -224,12 +402,42 @@ public class MyKohoEpubConverter {
         sb.append("<seq id=\"seq_").append(index).append("\" ")
                 .append("epub:textref=\"").append(xhtmlHref).append("\" ")
                 .append("epub:type=\"bodymatter chapter\">\n");
-        sb.append("<par id=\"par_1\">\n");
-        sb.append("<text src=\"").append(xhtmlHref).append('#').append(spanId).append("\"/>\n");
-        sb.append("<audio src=\"").append(audioHref).append("\" ")
-                .append("clipBegin=\"0.000s\" clipEnd=\"")
-                .append(formatClock(durationSeconds)).append("\"/>\n");
-        sb.append("</par>\n");
+
+        int totalChars = 0;
+        for (TextSegment segment : segments) {
+            totalChars += Math.max(1, segment.text.length());
+        }
+        if (segments.isEmpty() || totalChars <= 0) {
+            sb.append("<par id=\"par_1\">\n");
+            sb.append("<text src=\"").append(xhtmlHref).append("#title_")
+                    .append(String.format(Locale.ROOT, "%04d", index)).append("\"/>\n");
+            sb.append("<audio src=\"").append(audioHref).append("\" ")
+                    .append("clipBegin=\"0.000s\" clipEnd=\"")
+                    .append(formatClock(durationSeconds)).append("\"/>\n");
+            sb.append("</par>\n");
+        } else {
+            int cumulative = 0;
+            double begin = 0.0;
+            int parIndex = 1;
+            for (int i = 0; i < segments.size(); i++) {
+                TextSegment segment = segments.get(i);
+                cumulative += Math.max(1, segment.text.length());
+                double end = (i == segments.size() - 1)
+                        ? durationSeconds
+                        : durationSeconds * (double) cumulative / (double) totalChars;
+                if (end < begin) {
+                    end = begin;
+                }
+                sb.append("<par id=\"par_").append(parIndex++).append("\">\n");
+                sb.append("<text src=\"").append(xhtmlHref).append('#')
+                        .append(segment.id).append("\"/>\n");
+                sb.append("<audio src=\"").append(audioHref).append("\" ")
+                        .append("clipBegin=\"").append(formatClock(begin)).append("\" ")
+                        .append("clipEnd=\"").append(formatClock(end)).append("\"/>\n");
+                sb.append("</par>\n");
+                begin = end;
+            }
+        }
         sb.append("</seq>\n");
         sb.append("</body>\n</smil>");
         return sb.toString();
@@ -301,5 +509,25 @@ public class MyKohoEpubConverter {
             }
         }
         return sb.toString();
+    }
+
+    private static class TextSegment {
+        final String id;
+        final String text;
+
+        TextSegment(String id, String text) {
+            this.id = id;
+            this.text = text;
+        }
+    }
+
+    private static class ChapterContent {
+        final String xhtml;
+        final List<TextSegment> segments;
+
+        ChapterContent(String xhtml, List<TextSegment> segments) {
+            this.xhtml = xhtml;
+            this.segments = segments;
+        }
     }
 }

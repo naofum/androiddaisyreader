@@ -774,6 +774,10 @@ public class ReaderPresenter {
         return filtered.toArray(new Part[0]);
     }
 
+    /** 音声付きセクションで1つのスニペットが長い場合、文単位に分割してハイライトする閾値。 */
+    private static final int AUDIO_HIGHLIGHT_SPLIT_THRESHOLD = 100;
+    private static final int AUDIO_HIGHLIGHT_MAX_CHUNK_CHARS = 160;
+
     private void loadSnippetsAndAudio(Part[] parts) {
         parts = filterSkippableParts(parts);
         listStringText = new ArrayList<>();
@@ -793,12 +797,18 @@ public class ReaderPresenter {
             // テキスト・画像の抽出
             int sizeOfPart = part.getSnippets().size();
             boolean partHasAudio = !part.getAudioElements().isEmpty();
+            List<Integer> partUnitCharCounts = new ArrayList<>();
             for (int i = 0; i < sizeOfPart; i++) {
                 Snippet snippet = part.getSnippets().get(i);
                 String text = snippet.getText();
                 if (partHasAudio) {
-                    // audioあり: Part単位でテキストを保持（タイミングと1:1対応）
-                    listStringText.add(text);
+                    // 旧形式の1スニペット＝長文の場合は、文単位に分割して
+                    // 文字数比で音声のハイライト区間を割り当てる。
+                    List<String> units = splitAudioHighlightText(text);
+                    for (String unit : units) {
+                        listStringText.add(unit);
+                        partUnitCharCounts.add(Math.max(1, unit.length()));
+                    }
                 } else {
                     // audioなし（TTS）: 長い文のみ句読点で分割
                     if (text.length() >= 100) {
@@ -838,8 +848,8 @@ public class ReaderPresenter {
             int audioElementsSize = audioElements.size();
             if (audioElementsSize > 0) {
                 Audio audio = audioElements.get(0);
-                listTimeBegin.add(audio.getClipBegin());
-                listTimeEnd.add(audioElements.get(audioElementsSize - 1).getClipEnd());
+                int clipBegin = audio.getClipBegin();
+                int clipEnd = audioElements.get(audioElementsSize - 1).getClipEnd();
                 if (fileName == null || !fileName.equals(audio.getAudioFilename())) {
                     if (fileName != null) {
                         hashMapBegin.put(fileName, listClipBegin);
@@ -849,8 +859,35 @@ public class ReaderPresenter {
                     }
                     fileName = audio.getAudioFilename();
                 }
-                listClipBegin.add(audio.getClipBegin());
-                listClipEnd.add(audioElements.get(audioElementsSize - 1).getClipEnd());
+                if (partUnitCharCounts.size() <= 1) {
+                    listTimeBegin.add(clipBegin);
+                    listTimeEnd.add(clipEnd);
+                    listClipBegin.add(clipBegin);
+                    listClipEnd.add(clipEnd);
+                } else {
+                    int totalChars = 0;
+                    for (int charCount : partUnitCharCounts) {
+                        totalChars += charCount;
+                    }
+                    int duration = Math.max(0, clipEnd - clipBegin);
+                    int cursor = clipBegin;
+                    int cumulative = 0;
+                    for (int i = 0; i < partUnitCharCounts.size(); i++) {
+                        cumulative += partUnitCharCounts.get(i);
+                        int unitEnd = (i == partUnitCharCounts.size() - 1)
+                                ? clipEnd
+                                : clipBegin + (int) Math.round(
+                                (double) duration * (double) cumulative / (double) totalChars);
+                        if (unitEnd < cursor) {
+                            unitEnd = cursor;
+                        }
+                        listTimeBegin.add(cursor);
+                        listTimeEnd.add(unitEnd);
+                        listClipBegin.add(cursor);
+                        listClipEnd.add(unitEnd);
+                        cursor = unitEnd;
+                    }
+                }
             }
         }
         if (fileName != null) {
@@ -908,6 +945,59 @@ public class ReaderPresenter {
         if (listTimeEnd.size() > 0 && isFormat202 && time != -1) {
             player.seekTo(time);
             time = -1;
+        }
+    }
+
+    /**
+     * 音声付きの長いスニペットを、文末記号や長さでハイライト用の断片に分割する。
+     * 表示テキスト自体は変更しないため、各断片は元テキストの連続部分文字列になる。
+     */
+    private static List<String> splitAudioHighlightText(String text) {
+        if (text == null) {
+            return Collections.singletonList("");
+        }
+        if (text.length() < AUDIO_HIGHLIGHT_SPLIT_THRESHOLD) {
+            return Collections.singletonList(text);
+        }
+        List<String> chunks = new ArrayList<>();
+        int start = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '。' || c == '！' || c == '？' || c == '!' || c == '?') {
+                addAudioChunk(chunks, text.substring(start, i + 1));
+                start = i + 1;
+            }
+        }
+        if (start < text.length()) {
+            addAudioChunk(chunks, text.substring(start));
+        }
+        if (chunks.size() <= 1) {
+            return Collections.singletonList(text);
+        }
+        return chunks;
+    }
+
+    private static void addAudioChunk(List<String> chunks, String raw) {
+        String chunk = raw.trim();
+        if (chunk.isEmpty()) {
+            return;
+        }
+        int index = 0;
+        while (index < chunk.length()) {
+            int end = Math.min(chunk.length(),
+                    index + AUDIO_HIGHLIGHT_MAX_CHUNK_CHARS);
+            if (end < chunk.length()) {
+                int comma = Math.max(chunk.lastIndexOf('、', end - 1),
+                        chunk.lastIndexOf('，', end - 1));
+                if (comma > index + 20) {
+                    end = comma + 1;
+                }
+            }
+            String part = chunk.substring(index, end).trim();
+            if (!part.isEmpty()) {
+                chunks.add(part);
+            }
+            index = end;
         }
     }
 

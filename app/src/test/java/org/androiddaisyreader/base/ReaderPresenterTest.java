@@ -467,6 +467,66 @@ public class ReaderPresenterTest {
         assertEquals(spoken, presenter.getListTtsText().get(0));
     }
 
+    @Test
+    public void onNavigationNext_longAudioSnippet_splitsHighlightAndTiming() throws Exception {
+        Section mockSection = mock(Section.class);
+        when(mockSection.getHref()).thenReturn("section1.smil#text1");
+        when(mockNavigator.hasNext()).thenReturn(true);
+        when(mockNavigator.hasPrevious()).thenReturn(true);
+        when(mockNavigator.next()).thenReturn(mockSection);
+        when(mockNavigator.previous()).thenReturn(mockSection);
+
+        StringBuilder longTextBuilder = new StringBuilder();
+        for (int i = 1; i <= 4; i++) {
+            longTextBuilder.append("これは第").append(i)
+                    .append("文目の文章で、音声のハイライト区間を文字数で分割するテストです。");
+        }
+        final String longText = longTextBuilder.toString();
+        assertTrue(longText.length() > 100);
+
+        Part mockPart = mock(Part.class);
+        Snippet mockSnippet = mock(Snippet.class);
+        when(mockSnippet.getText()).thenReturn(longText);
+        List<Snippet> snippets = new ArrayList<>();
+        snippets.add(mockSnippet);
+        when(mockPart.getSnippets()).thenReturn(snippets);
+
+        Audio audio = mock(Audio.class);
+        when(audio.getClipBegin()).thenReturn(0);
+        when(audio.getClipEnd()).thenReturn(4000);
+        when(audio.getAudioFilename()).thenReturn("audio01.mp3");
+        List<Audio> audioElements = new ArrayList<>();
+        audioElements.add(audio);
+        when(mockPart.getAudioElements()).thenReturn(audioElements);
+        when(mockBaseMode.getPartsFromSection(any(Section.class), anyString(), anyBoolean()))
+                .thenReturn(new Part[]{mockPart});
+
+        presenter = new ReaderPresenter(mockView, mockBaseMode, mockSql, TEST_PATH, true);
+        presenter.setBook(mockBook);
+        presenter.setNavigator(mockNavigator);
+        presenter.setNavigatorOfTableContents(mockNavigator);
+        presenter.setPlayer(mockPlayer);
+        presenter.setAudioPlayerController(mockAudioPlayer);
+        presenter.onNavigationNext(mockSection);
+
+        List<String> texts = presenter.getListStringText();
+        List<Integer> begins = presenter.getListTimeBegin();
+        List<Integer> ends = presenter.getListTimeEnd();
+        assertTrue(texts.size() > 1);
+        assertEquals(texts.size(), begins.size());
+        assertEquals(texts.size(), ends.size());
+        assertEquals(Integer.valueOf(0), begins.get(0));
+        assertEquals(Integer.valueOf(4000), ends.get(ends.size() - 1));
+        for (int i = 0; i < texts.size(); i++) {
+            assertTrue(longText.contains(texts.get(i)));
+            assertTrue(ends.get(i) >= begins.get(i));
+            if (i > 0) {
+                assertEquals(begins.get(i), ends.get(i - 1));
+            }
+        }
+        verify(mockView).displayContent(longText);
+    }
+
     // ========================================================================
     // ヘルパーメソッド（Audio付き）
     // ========================================================================

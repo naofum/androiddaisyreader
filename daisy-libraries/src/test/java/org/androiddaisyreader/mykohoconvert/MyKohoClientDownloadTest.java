@@ -96,17 +96,22 @@ class MyKohoClientDownloadTest {
 
             String chapter1 = readEntry(zip, "OEBPS/chapter_0001.xhtml");
             assertTrue(chapter1.contains("<h1 id=\"title_0001\">"));
-            assertTrue(chapter1.contains("<span id=\"s001_0001\">"));
+            assertTrue(chapter1.contains("<span id=\"s001_0001\">2027-01-01</span>"));
+            assertTrue(chapter1.contains("<span id=\"s001_0002\">本文1</span>"));
+            assertTrue(chapter1.contains("<span id=\"s001_0003\">続き</span>"));
             assertTrue(chapter1.contains("最初の記事"));
             assertTrue(chapter1.contains("images/article_0001_img_0001.jpg"));
             assertTrue(chapter1.contains("本文1"));
             assertFalse(chapter1.contains("<script"));
 
             String smil = readEntry(zip, "OEBPS/smil/chapter_0001.smil");
-            assertTrue(smil.contains("../chapter_0001.xhtml#s001_0001"));
+            assertTrue(smil.contains("../chapter_0001.xhtml#title_0001"));
+            assertTrue(smil.contains("../chapter_0001.xhtml#s001_0002"));
+            assertTrue(smil.contains("../chapter_0001.xhtml#s001_0003"));
             assertTrue(smil.contains("../audio/chapter_0001.mp3"));
             assertTrue(smil.contains("clipBegin=\"0.000s\""));
             assertTrue(smil.contains("clipEnd=\""));
+            assertEquals(4, countOccurrences(smil, "<par id=\"par_"));
 
             String chapter2 = readEntry(zip, "OEBPS/chapter_0002.xhtml");
             assertTrue(chapter2.contains("次の記事"));
@@ -252,5 +257,15 @@ class MyKohoClientDownloadTest {
         try (InputStream in = zip.getInputStream(entry)) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
+    }
+
+    private static int countOccurrences(String text, String needle) {
+        int count = 0;
+        int index = 0;
+        while ((index = text.indexOf(needle, index)) >= 0) {
+            count++;
+            index += needle.length();
+        }
+        return count;
     }
 }
